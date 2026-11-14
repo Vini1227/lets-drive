@@ -1,0 +1,195 @@
+package com.letsdrive.app.state
+
+import com.letsdrive.app.data.local.PlatformStorage
+import com.letsdrive.app.model.HistoricalTripItem
+import com.letsdrive.app.model.ParticipantRole
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlin.random.Random
+
+data class RestoredSessionSnapshot(
+    val isLoggedIn: Boolean,
+    val name: String,
+    val handle: String,
+    val vehicle: String,
+    val email: String,
+    val role: ParticipantRole,
+    val maxSeparationKm: Double,
+    val notificationsEnabled: Boolean,
+    val recentTrips: List<HistoricalTripItem>
+)
+
+/**
+ * Gerenciador de persistência local da sessão, preferências e histórico de viagens.
+ */
+class SessionStorageManager {
+
+    private companion object {
+        const val KEY_IS_LOGGED_IN = "auth_is_logged_in"
+        const val KEY_USER_NAME = "auth_user_name"
+        const val KEY_USER_HANDLE = "auth_user_handle"
+        const val KEY_USER_VEHICLE = "auth_user_vehicle"
+        const val KEY_USER_EMAIL = "auth_user_email"
+        const val KEY_USER_ROLE = "auth_user_role"
+        const val KEY_MAX_SEPARATION_KM = "pref_max_separation_km"
+        const val KEY_NOTIFICATIONS_ENABLED = "pref_notifications_enabled"
+        const val KEY_DEVICE_USER_ID = "auth_device_user_id"
+        const val KEY_RECENT_TRIPS_JSON = "pref_recent_trips_json"
+
+        val LEGACY_SEED_HISTORY_IDS = setOf("h1", "h2", "h3", "h4", "h5", "h6", "h7")
+    }
+
+    private val historyJson = Json { ignoreUnknownKeys = true }
+
+    fun isLoggedIn(): Boolean = PlatformStorage.getBoolean(KEY_IS_LOGGED_IN, false)
+
+    fun loadRestoredSessionData(): RestoredSessionSnapshot {
+        val savedMaxKm = PlatformStorage.getString(KEY_MAX_SEPARATION_KM).toDoubleOrNull() ?: 2.0
+        val savedNotifications = PlatformStorage.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
+        val loggedIn = isLoggedIn()
+        val savedTrips = loadPersistedRecentTrips().orEmpty()
+
+        val savedName = PlatformStorage.getString(KEY_USER_NAME, "").trim().ifBlank { "Viajante" }
+        val savedHandle = PlatformStorage.getString(KEY_USER_HANDLE, savedName).trim().ifBlank { savedName }
+        val savedVehicle = PlatformStorage.getString(KEY_USER_VEHICLE, "").trim().ifBlank { "Meu Veículo" }
+        val savedEmail = PlatformStorage.getString(KEY_USER_EMAIL, "")
+        val savedRoleRaw = PlatformStorage.getString(KEY_USER_ROLE, ParticipantRole.MOVING_VEHICLE.name)
+        val savedRole = ParticipantRole.entries.firstOrNull { it.name == savedRoleRaw }
+            ?: ParticipantRole.MOVING_VEHICLE
+
+        return RestoredSessionSnapshot(
+            isLoggedIn = loggedIn,
+            name = savedName,
+            handle = savedHandle,
+            vehicle = savedVehicle,
+            email = savedEmail,
+            role = savedRole,
+            maxSeparationKm = savedMaxKm,
+            notificationsEnabled = savedNotifications,
+            recentTrips = savedTrips
+        )
+    }
+
+    fun persistProfileFields(
+        name: String,
+        handle: String,
+        vehicle: String,
+        role: ParticipantRole
+    ) {
+        PlatformStorage.putString(KEY_USER_NAME, name)
+        PlatformStorage.putString(KEY_USER_HANDLE, handle)
+        PlatformStorage.putString(KEY_USER_VEHICLE, vehicle)
+        PlatformStorage.putString(KEY_USER_ROLE, role.name)
+    }
+
+    fun persistSession(
+        name: String,
+        handle: String,
+        vehicle: String,
+        email: String,
+        role: ParticipantRole
+    ) {
+        PlatformStorage.putBoolean(KEY_IS_LOGGED_IN, true)
+        persistProfileFields(name, handle, vehicle, role)
+        PlatformStorage.putString(KEY_USER_EMAIL, email)
+    }
+
+    fun clearPersistedSession() {
+        PlatformStorage.remove(KEY_IS_LOGGED_IN)
+        PlatformStorage.remove(KEY_USER_NAME)
+        PlatformStorage.remove(KEY_USER_HANDLE)
+        PlatformStorage.remove(KEY_USER_VEHICLE)
+        PlatformStorage.remove(KEY_USER_EMAIL)
+        PlatformStorage.remove(KEY_USER_ROLE)
+    }
+
+    fun saveMaxSeparationKm(value: Double) {
+        PlatformStorage.putString(KEY_MAX_SEPARATION_KM, value.toString())
+    }
+
+    fun saveNotificationsEnabled(enabled: Boolean) {
+        PlatformStorage.putBoolean(KEY_NOTIFICATIONS_ENABLED, enabled)
+    }
+
+    fun persistRecentTrips(trips: List<HistoricalTripItem>) {
+        runCatching {
+            PlatformStorage.putString(KEY_RECENT_TRIPS_JSON, historyJson.encodeToString(trips))
+        }
+    }
+
+    fun loadPersistedRecentTrips(): List<HistoricalTripItem>? {
+        val raw = PlatformStorage.getString(KEY_RECENT_TRIPS_JSON)
+        if (raw.isBlank()) return null
+        return runCatching {
+            historyJson.decodeFromString<List<HistoricalTripItem>>(raw)
+                .filter { it.id !in LEGACY_SEED_HISTORY_IDS }
+        }.getOrNull()
+    }
+
+    fun formatIsoDateToLabel(iso: String?): String {
+        val raw = iso?.trim().orEmpty()
+        return runCatching {
+            if (raw.length >= 10 && raw[4] == '-' && raw[7] == '-') {
+                val yy = raw.substring(2, 4)
+                val mm = raw.substring(5, 7)
+                val dd = raw.substring(8, 10)
+                "$dd/$mm/$yy"
+            } else {
+                "Hoje"
+            }
+        }.getOrDefault("Hoje")
+    }
+
+    fun upsertHistoryEntry(
+        existing: List<HistoricalTripItem>,
+        entry: HistoricalTripItem,
+        moveToTop: Boolean
+    ): List<HistoricalTripItem> {
+        val matchIdx = existing.indexOfFirst { item ->
+            item.id == entry.id ||
+                (entry.inviteCode.isNotBlank() && item.inviteCode == entry.inviteCode)
+        }
+        return if (matchIdx == -1) {
+            listOf(entry) + existing
+        } else if (moveToTop) {
+            listOf(entry) + existing.filterIndexed { index, _ -> index != matchIdx }
+        } else {
+            existing.mapIndexed { index, item -> if (index == matchIdx) entry else item }
+        }
+    }
+
+    fun mergeHistoryEntries(
+        remote: List<HistoricalTripItem>,
+        current: List<HistoricalTripItem>
+    ): List<HistoricalTripItem> {
+        val remoteIds = remote.map { it.id }.toSet()
+        val remoteCodes = remote.mapNotNull { item -> item.inviteCode.takeIf { it.isNotBlank() } }.toSet()
+        val remainingLocal = current.filter { local ->
+            local.id !in remoteIds &&
+                (local.inviteCode.isBlank() || local.inviteCode !in remoteCodes)
+        }
+        return remote + remainingLocal
+    }
+
+    fun getOrCreateDeviceUserId(): String {
+        val saved = PlatformStorage.getString(KEY_DEVICE_USER_ID)
+        if (saved.isNotBlank()) return saved
+        val generated = generateUuidV4()
+        PlatformStorage.putString(KEY_DEVICE_USER_ID, generated)
+        return generated
+    }
+
+    private fun generateUuidV4(): String {
+        val bytes = ByteArray(16) { Random.nextInt(256).toByte() }
+        bytes[6] = ((bytes[6].toInt() and 0x0F) or 0x40).toByte()
+        bytes[8] = ((bytes[8].toInt() and 0x3F) or 0x80).toByte()
+        val hex = bytes.joinToString("") { b ->
+            val v = b.toInt() and 0xFF
+            val hi = (v ushr 4).toString(16)
+            val lo = (v and 0x0F).toString(16)
+            "$hi$lo"
+        }
+        return "${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20, 32)}"
+    }
+}
+

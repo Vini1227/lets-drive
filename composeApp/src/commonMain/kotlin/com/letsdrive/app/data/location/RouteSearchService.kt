@@ -1,13 +1,22 @@
 package com.letsdrive.app.data.location
 
+import com.letsdrive.app.data.remote.AppLogger
 import com.letsdrive.app.model.LatLng
 import io.ktor.client.*
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.*
 import io.ktor.client.statement.*
+import io.ktor.http.HttpHeaders
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 data class PlaceSuggestion(
     val title: String,
@@ -27,19 +36,65 @@ data class RouteMetrics(
     val intermediateStopCoordinates: LatLng? = null
 )
 
+data class SnappedRoadPoint(
+    val coordinates: LatLng,
+    val roadName: String?
+)
+
+data class ParticipantRouteEtaMetric(
+    val distanceKm: Double,
+    val durationMinutes: Int
+)
+
 /**
  * Serviço de Geocodificação (OpenStreetMap Nominatim) e Roteamento Viário (OSRM API)
  * com catálogo rápido de destinos e fallback geodésico offline.
  */
 class RouteSearchService {
 
-    private companion object {
-        val geocodedCache = mutableMapOf<String, LatLng>()
-        val reverseCache = mutableMapOf<String, String>()
+    companion object {
+        const val NOMINATIM_MIN_INTERVAL_MS = 1050L
+        const val APP_USER_AGENT = "LetsDrive/1.0 (https://github.com/Vini1227/lets-drive)"
+
+        private val geocodedCache = mutableMapOf<String, LatLng>()
+        private val reverseCache = mutableMapOf<String, String>()
+        private val searchCache = mutableMapOf<String, List<PlaceSuggestion>>()
+        private val routeCache = mutableMapOf<String, RouteMetrics>()
+        private val nearestCache = mutableMapOf<String, SnappedRoadPoint>()
+        private val tableCache = mutableMapOf<String, List<ParticipantRouteEtaMetric>>()
+        private val nominatimMutex = Mutex()
+        private var lastNominatimRequestMark: TimeMark? = null
+
+        private val sharedHttpClient = HttpClient {
+            install(HttpTimeout) {
+                requestTimeoutMillis = 10_000L
+                connectTimeoutMillis = 8_000L
+                socketTimeoutMillis = 10_000L
+            }
+            defaultRequest {
+                header(HttpHeaders.UserAgent, APP_USER_AGENT)
+                header(HttpHeaders.AcceptLanguage, "pt-BR,pt;q=0.9")
+            }
+        }
+
+        internal val httpClientInstance: HttpClient
+            get() = sharedHttpClient
     }
 
-    private val httpClient = HttpClient()
+    private val httpClient get() = sharedHttpClient
     private val json = Json { ignoreUnknownKeys = true }
+
+    private suspend fun throttledNominatimGet(
+        url: String,
+        block: HttpRequestBuilder.() -> Unit
+    ): String = nominatimMutex.withLock {
+        val elapsedMs = lastNominatimRequestMark?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
+        if (elapsedMs < NOMINATIM_MIN_INTERVAL_MS) {
+            delay(NOMINATIM_MIN_INTERVAL_MS - elapsedMs)
+        }
+        lastNominatimRequestMark = TimeSource.Monotonic.markNow()
+        httpClient.get(url, block).bodyAsText()
+    }
 
     private val presetPlaces = listOf(
         PlaceSuggestion(
@@ -98,12 +153,17 @@ class RouteSearchService {
             return localMatches.ifEmpty { presetPlaces.take(4) }
         }
 
+        val cacheKey = clean.lowercase()
+        searchCache[cacheKey]?.let { cached ->
+            return (localMatches + cached).distinctBy { it.title }.take(5)
+        }
+
         val remoteMatches = runCatching {
-            val responseText = httpClient.get("https://nominatim.openstreetmap.org/search") {
+            val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
                 parameter("q", "$clean, Brasil")
                 parameter("format", "json")
                 parameter("limit", "4")
-            }.bodyAsText()
+            }
 
             val array = json.parseToJsonElement(responseText).jsonArray
             array.mapNotNull { elem ->
@@ -124,7 +184,13 @@ class RouteSearchService {
                     coordinates = coords
                 )
             }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Nominatim searchPlaces falhou para '$clean'", it)
         }.getOrDefault(emptyList())
+
+        if (remoteMatches.isNotEmpty()) {
+            searchCache[cacheKey] = remoteMatches
+        }
 
         return (localMatches + remoteMatches).distinctBy { it.title }.take(5)
     }
@@ -148,11 +214,11 @@ class RouteSearchService {
 
         if (clean.length >= 3) {
             val remote = runCatching {
-                val responseText = httpClient.get("https://nominatim.openstreetmap.org/search") {
+                val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
                     parameter("q", "$clean, Brasil")
                     parameter("format", "json")
                     parameter("limit", "1")
-                }.bodyAsText()
+                }
                 val first = json.parseToJsonElement(responseText).jsonArray.firstOrNull()?.jsonObject
                 val lat = first?.get("lat")?.jsonPrimitive?.doubleOrNull
                 val lon = first?.get("lon")?.jsonPrimitive?.doubleOrNull
@@ -166,6 +232,8 @@ class RouteSearchService {
                     }
                     coords
                 } else null
+            }.onFailure {
+                AppLogger.warn("RouteSearchService", "Nominatim resolveCoordinatesAsync falhou para '$clean'", it)
             }.getOrNull()
 
             if (remote != null) return remote
@@ -185,13 +253,13 @@ class RouteSearchService {
         }
 
         val resolved = runCatching {
-            val body = httpClient.get("https://nominatim.openstreetmap.org/reverse") {
+            val body = throttledNominatimGet("https://nominatim.openstreetmap.org/reverse") {
                 parameter("lat", coords.latitude.toString())
                 parameter("lon", coords.longitude.toString())
                 parameter("format", "json")
                 parameter("zoom", "18")
                 parameter("addressdetails", "1")
-            }.bodyAsText()
+            }
             val obj = json.parseToJsonElement(body).jsonObject
             val addr = obj["address"]?.jsonObject
             val road = addr?.get("road")?.jsonPrimitive?.contentOrNull
@@ -210,6 +278,8 @@ class RouteSearchService {
                 else -> obj["display_name"]?.jsonPrimitive?.contentOrNull
                     ?.split(",")?.take(2)?.joinToString(",")?.trim()
             }?.takeIf { it.isNotBlank() }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Nominatim reverseGeocode falhou", it)
         }.getOrNull()
 
         val finalAddress = resolved ?: run {
@@ -263,6 +333,19 @@ class RouteSearchService {
         stopCoords: LatLng? = null,
         stopAddress: String? = null
     ): RouteMetrics {
+        val routeCacheKey = buildString {
+            append("${(originCoords.latitude * 10000).roundToInt()}:${(originCoords.longitude * 10000).roundToInt()}")
+            append("|")
+            if (stopCoords != null) {
+                append("${(stopCoords.latitude * 10000).roundToInt()}:${(stopCoords.longitude * 10000).roundToInt()}")
+            }
+            append("|")
+            append("${(destCoords.latitude * 10000).roundToInt()}:${(destCoords.longitude * 10000).roundToInt()}")
+        }
+        routeCache[routeCacheKey]?.let { cached ->
+            return cached.copy(intermediateStopAddress = stopAddress)
+        }
+
         val waypoints = buildString {
             append("${originCoords.longitude},${originCoords.latitude}")
             if (stopCoords != null) {
@@ -313,9 +396,14 @@ class RouteSearchService {
                     intermediateStopCoordinates = stopCoords
                 )
             } else null
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "OSRM calculateRouteByCoordinates falhou", it)
         }.getOrNull()
 
-        if (osrmResult != null) return osrmResult
+        if (osrmResult != null) {
+            routeCache[routeCacheKey] = osrmResult
+            return osrmResult
+        }
 
         // Fallback geodésico (Haversine * fator viário 1.22x + curva suavizada)
         val directKm = if (stopCoords != null) {
@@ -379,6 +467,102 @@ class RouteSearchService {
         return geocodedCache.entries.firstOrNull { (key, _) ->
             normalized.contains(key) || key.contains(normalized)
         }?.value
+    }
+
+    /**
+     * Ajusta uma coordenada candidata à via navegável mais próxima via OSRM `/nearest/v1/driving`.
+     */
+    suspend fun snapToNearestRoad(point: LatLng): SnappedRoadPoint {
+        val cacheKey = "${(point.latitude * 10000).roundToInt()},${(point.longitude * 10000).roundToInt()}"
+        nearestCache[cacheKey]?.let { return it }
+
+        val snapped = runCatching {
+            val url = "https://router.project-osrm.org/nearest/v1/driving/${point.longitude},${point.latitude}?number=1"
+            val body = httpClient.get(url).bodyAsText()
+            val root = json.parseToJsonElement(body).jsonObject
+            val waypoint = root["waypoints"]?.jsonArray?.firstOrNull()?.jsonObject ?: return@runCatching null
+            val location = waypoint["location"]?.jsonArray
+            val lon = location?.getOrNull(0)?.jsonPrimitive?.doubleOrNull
+            val lat = location?.getOrNull(1)?.jsonPrimitive?.doubleOrNull
+            val roadName = waypoint["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            if (lat != null && lon != null) {
+                SnappedRoadPoint(
+                    coordinates = LatLng(lat, lon),
+                    roadName = roadName
+                )
+            } else {
+                null
+            }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "OSRM snapToNearestRoad falhou", it)
+        }.getOrNull() ?: SnappedRoadPoint(coordinates = point, roadName = null)
+
+        if (snapped.roadName != null || snapped.coordinates != point) {
+            nearestCache[cacheKey] = snapped
+        }
+        return snapped
+    }
+
+    /**
+     * Calcula distância (km) e tempo estimado (min) reais para múltiplos participantes até o ponto de encontro
+     * em uma única chamada OSRM `/table/v1/driving`.
+     */
+    suspend fun calculateTableEtasToTarget(
+        sources: List<LatLng>,
+        target: LatLng
+    ): List<ParticipantRouteEtaMetric>? {
+        if (sources.isEmpty()) return emptyList()
+
+        val cacheKey = buildString {
+            sources.forEach { s ->
+                append("${(s.latitude * 1000).roundToInt()},${(s.longitude * 1000).roundToInt()};")
+            }
+            append("->${(target.latitude * 1000).roundToInt()},${(target.longitude * 1000).roundToInt()}")
+        }
+        tableCache[cacheKey]?.let { return it }
+
+        val result = runCatching {
+            val coordList = (sources + target).joinToString(";") { "${it.longitude},${it.latitude}" }
+            val sourceIndices = sources.indices.joinToString(";")
+            val destIndex = sources.size
+            val url = "https://router.project-osrm.org/table/v1/driving/$coordList" +
+                "?sources=$sourceIndices&destinations=$destIndex&annotations=duration,distance"
+            val body = httpClient.get(url).bodyAsText()
+            val root = json.parseToJsonElement(body).jsonObject
+            val durations = root["durations"]?.jsonArray ?: return@runCatching null
+            val distances = root["distances"]?.jsonArray ?: return@runCatching null
+
+            sources.indices.map { idx ->
+                val rawSec = durations.getOrNull(idx)?.jsonArray?.firstOrNull()?.jsonPrimitive?.doubleOrNull
+                val rawMeters = distances.getOrNull(idx)?.jsonArray?.firstOrNull()?.jsonPrimitive?.doubleOrNull
+                val srcPt = sources[idx]
+                val distKm = if (rawMeters != null) {
+                    ((rawMeters / 1000.0) * 10.0).roundToInt() / 10.0
+                } else {
+                    GeoSpatialCalculator.distanceKm(srcPt, target)
+                }
+                val durationMin = if (rawSec != null) {
+                    if (distKm <= 0.15) 0 else (rawSec / 60.0).roundToInt().coerceAtLeast(1)
+                } else {
+                    GeoSpatialCalculator.estimateEtaMinutes(distKm, speedKmh = 60)
+                }
+                ParticipantRouteEtaMetric(
+                    distanceKm = distKm,
+                    durationMinutes = durationMin
+                )
+            }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "OSRM calculateTableEtasToTarget falhou", it)
+        }.getOrNull()
+
+        if (result != null) {
+            tableCache[cacheKey] = result
+        }
+        return result
+    }
+
+    fun isAddressCachedOrPreset(address: String): Boolean {
+        return address.trim().isNotBlank() && resolveFromLocalOrCache(address) != null
     }
 
     fun resolveCoordinates(address: String, default: LatLng): LatLng {

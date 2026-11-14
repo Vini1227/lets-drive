@@ -3,6 +3,7 @@ package com.letsdrive.app
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -18,6 +19,10 @@ import com.letsdrive.app.ui.theme.LetsDriveTheme
 fun App() {
     val stateHolder = remember { TripStateHolder() }
     val uiState by stateHolder.uiState.collectAsState()
+
+    DisposableEffect(stateHolder) {
+        onDispose { stateHolder.releaseResources() }
+    }
 
     LetsDriveTheme {
         Surface(
@@ -103,6 +108,9 @@ fun App() {
                                     userHandle = uiState.userHandle,
                                     userVehicle = uiState.userVehicle,
                                     defaultRole = uiState.userRole,
+                                    isLoading = uiState.isRoomOperationLoading,
+                                    errorMessage = uiState.roomOperationError,
+                                    onClearError = { stateHolder.clearRoomError() },
                                     onJoinTrip = { code, role ->
                                         stateHolder.joinTripWithCode(code, role)
                                     },
@@ -122,6 +130,9 @@ fun App() {
                                     initialExtraStop = uiState.currentTrip.intermediateStopAddress,
                                     currentUserLocation = uiState.currentTrip.participants.firstOrNull()?.location
                                         ?: uiState.currentTrip.originCoordinates,
+                                    isLoading = uiState.isRoomOperationLoading,
+                                    errorMessage = uiState.roomOperationError,
+                                    onClearError = { stateHolder.clearRoomError() },
                                     onConfirmRoute = { origin, dest, extraStop, maxDist, role ->
                                         stateHolder.confirmDestinationAndGenerateRoom(origin, dest, maxDist, role, extraStop)
                                     },
@@ -150,9 +161,12 @@ fun App() {
                                     focusedParticipantId = uiState.focusedParticipantId,
                                     confirmedMeetingPointName = uiState.confirmedMeetingPointName,
                                     isHardwareGpsActive = uiState.isHardwareGpsActive,
+                                    gpsStatus = uiState.gpsStatus,
+                                    isCurrentUserHost = uiState.isCurrentUserTripHost,
                                     onFocusParticipant = { id -> stateHolder.focusParticipant(id) },
                                     onToggleSimulateSeparation = { stateHolder.toggleRouteSeparationSimulation() },
                                     onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
+                                    onRequestLocationPermission = { stateHolder.requestLocationPermission() },
                                     onConfirmMeetingPoint = { mpName -> stateHolder.confirmMeetingPoint(mpName) },
                                     onCompleteTrip = { stateHolder.completeCurrentTrip() },
                                     onCancelTrip = { stateHolder.cancelCurrentTrip() },

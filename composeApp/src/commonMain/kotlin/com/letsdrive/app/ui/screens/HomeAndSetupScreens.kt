@@ -240,6 +240,9 @@ fun JoinCodeScreen(
     userHandle: String,
     userVehicle: String,
     defaultRole: ParticipantRole,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onClearError: () -> Unit = {},
     onJoinTrip: (code: String, role: ParticipantRole) -> Unit,
     onCreateNewRouteClick: () -> Unit,
     onNavigateMenu: (AppScreen) -> Unit
@@ -283,7 +286,10 @@ fun JoinCodeScreen(
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = tripCode,
-                    onValueChange = { tripCode = it.uppercase() },
+                    onValueChange = {
+                        tripCode = it.uppercase()
+                        onClearError()
+                    },
                     placeholder = {
                         Text(
                             text = "Insira O Código Da Viagem (Ex: #AB12CD34)",
@@ -369,22 +375,68 @@ fun JoinCodeScreen(
 
                 Spacer(Modifier.height(14.dp))
 
+                if (!errorMessage.isNullOrBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(FigmaDangerRed.copy(alpha = 0.16f))
+                            .border(1.dp, FigmaDangerRed.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ErrorOutline,
+                            contentDescription = null,
+                            tint = FigmaDangerRed,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = errorMessage,
+                            color = FigmaTextWhite,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                }
+
                 // Botão para entrar na viagem (completando a tela iPhone 17 - 8)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp)
                         .clip(RoundedCornerShape(7.dp))
-                        .background(FigmaTealPrimary)
-                        .clickable { onJoinTrip(tripCode, selectedRole) },
+                        .background(if (isLoading) FigmaTealPrimary.copy(alpha = 0.6f) else FigmaTealPrimary)
+                        .clickable(enabled = !isLoading) { onJoinTrip(tripCode, selectedRole) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "Entrar na Viagem Compartilhada",
-                        color = FigmaTextWhite,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    if (isLoading) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = FigmaTextWhite,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Validando sala...",
+                                color = FigmaTextWhite,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "Entrar na Viagem Compartilhada",
+                            color = FigmaTextWhite,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -572,6 +624,9 @@ fun ConfirmRouteScreen(
     initialRole: ParticipantRole,
     initialExtraStop: String? = null,
     currentUserLocation: LatLng = LatLng(-9.6498, -35.7089),
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onClearError: () -> Unit = {},
     onConfirmRoute: (origin: String, destination: String, extraStop: String?, maxDistKm: Double, role: ParticipantRole) -> Unit,
     onBack: () -> Unit,
     onNavigateMenu: (AppScreen) -> Unit
@@ -590,14 +645,27 @@ fun ConfirmRouteScreen(
     var placeSuggestions by remember { mutableStateOf<List<PlaceSuggestion>>(emptyList()) }
     var routeMetrics by remember { mutableStateOf<RouteMetrics?>(null) }
 
-    // Busca sugestões (OpenStreetMap Nominatim + catálogo) e calcula rota OSRM (com parada opcional)
-    LaunchedEffect(destination, origin, extraStop, showExtraStop, activeSearchTarget) {
-        val activeQuery = if (activeSearchTarget == "stop" && showExtraStop) extraStop else destination
+    // Autocomplete Nominatim protegido com debounce (600 ms) e mínimo de 3 caracteres
+    val activeQuery = if (activeSearchTarget == "stop" && showExtraStop) extraStop else destination
+    LaunchedEffect(activeQuery) {
+        val clean = activeQuery.trim()
+        if (clean.length >= 3) {
+            kotlinx.coroutines.delay(600L)
+        }
         placeSuggestions = routeSearchService.searchPlaces(activeQuery)
+    }
+
+    // Cálculo de rota OSRM separado da digitação (rápido se já estiver em cache/catálogo; debounce de 850 ms para texto livre)
+    LaunchedEffect(origin, destination, extraStop, showExtraStop) {
+        val stopOrNull = if (showExtraStop) extraStop.trim().takeIf { it.isNotBlank() } else null
+        val allCached = routeSearchService.isAddressCachedOrPreset(origin) &&
+            routeSearchService.isAddressCachedOrPreset(destination) &&
+            (stopOrNull == null || routeSearchService.isAddressCachedOrPreset(stopOrNull))
+        kotlinx.coroutines.delay(if (allCached) 150L else 850L)
         routeMetrics = routeSearchService.calculateRoute(
             originText = origin,
             destinationText = destination,
-            extraStopText = if (showExtraStop) extraStop else null
+            extraStopText = stopOrNull
         )
     }
 
@@ -925,7 +993,34 @@ fun ConfirmRouteScreen(
                 }
             }
 
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(18.dp))
+
+            if (!errorMessage.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .width(318.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(FigmaDangerRed.copy(alpha = 0.16f))
+                        .border(1.dp, FigmaDangerRed.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = FigmaDangerRed,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = errorMessage,
+                        color = FigmaTextWhite,
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
 
             // Botão "Confirmar Destino" (#10CEAB, 318x46, rounded 6.5px) igual ao iPhone 17 - 4
             Box(
@@ -933,20 +1028,40 @@ fun ConfirmRouteScreen(
                     .width(318.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(FigmaTealPrimary)
-                    .clickable {
+                    .background(if (isLoading) FigmaTealPrimary.copy(alpha = 0.6f) else FigmaTealPrimary)
+                    .clickable(enabled = !isLoading) {
+                        onClearError()
                         val roundedDist = (maxDistanceKm * 10).roundToInt() / 10.0
                         val activeStop = extraStop.trim().takeIf { showExtraStop && it.isNotBlank() }
                         onConfirmRoute(origin, destination, activeStop, roundedDist, selectedRole)
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = "Confirmar Destino",
-                    color = FigmaTextWhite,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
+                if (isLoading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = FigmaTextWhite,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Criando sala...",
+                            color = FigmaTextWhite,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "Confirmar Destino",
+                        color = FigmaTextWhite,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
     }

@@ -2,6 +2,7 @@ package com.letsdrive.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.model.HistoricalTripItem
@@ -97,88 +99,152 @@ fun HistoryScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            recentTrips.forEach { item ->
+            if (recentTrips.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 21.dp, vertical = 10.dp)
+                        .padding(horizontal = 24.dp, vertical = 28.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(FigmaSheetBg)
+                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Data no canto superior direito (ex: "02/11/26" igual ao node 30:86)
-                    Text(
-                        text = if (item.inviteCode.isNotBlank()) "${item.dateLabel} • ${item.inviteCode}" else item.dateLabel,
-                        color = FigmaTextSubtle,
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .padding(end = 6.dp, bottom = 4.dp)
-                    )
-
-                    // Card bg white 16% opacity, rounded 7px, height 85px (igual ao Rectangle 21 do Figma)
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable { onRepeatTripClick(item) }
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .size(56.dp)
+                            .clip(CircleShape)
+                            .background(FigmaTealPrimary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Linha 1: Origem + Tag de Status (Concluída / Cancelada)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                        Icon(
+                            imageVector = Icons.Default.DirectionsCar,
+                            contentDescription = null,
+                            tint = FigmaTealPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "Nenhuma viagem ainda",
+                        color = FigmaTextWhite,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Quando você criar ou participar de uma viagem em comboio, o histórico de rotas aparecerá aqui.",
+                        color = FigmaTextMuted,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Button(
+                        onClick = { onNavigateMenu(AppScreen.CONFIRM_ROUTE) },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddRoad,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Criar Nova Viagem",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            } else {
+                recentTrips.forEach { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 21.dp, vertical = 10.dp)
+                    ) {
+                        // Data no canto superior direito (ex: "02/11/26" igual ao node 30:86)
+                        Text(
+                            text = if (item.inviteCode.isNotBlank()) "${item.dateLabel} • ${item.inviteCode}" else item.dateLabel,
+                            color = FigmaTextSubtle,
+                            fontSize = 11.sp,
+                            modifier = Modifier
+                                .align(Alignment.End)
+                                .padding(end = 6.dp, bottom = 4.dp)
+                        )
+
+                        // Card bg white 16% opacity, rounded 7px, height 85px (igual ao Rectangle 21 do Figma)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(Color.White.copy(alpha = 0.16f))
+                                .clickable { onRepeatTripClick(item) }
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                // Linha 1: Origem + Tag de Status (Concluída / Cancelada)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Default.LocationOn,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = item.originAddress,
+                                            color = FigmaTextWhite,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Light
+                                        )
+                                    }
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = if (item.isCompleted) "Viagem Concluída" else "Viagem Cancelada",
+                                            color = FigmaTextWhite,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Icon(
+                                            imageVector = if (item.isCompleted) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                                            contentDescription = null,
+                                            tint = if (item.isCompleted) Color.White else FigmaDangerRed,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(Modifier.height(10.dp))
+
+                                // Linha 2: Destino com pin verde-água (#10CEAB)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        imageVector = Icons.Default.LocationOn,
+                                        imageVector = Icons.Default.WhereToVote,
                                         contentDescription = null,
-                                        tint = Color.White,
+                                        tint = FigmaTealPrimary,
                                         modifier = Modifier.size(22.dp)
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        text = item.originAddress,
+                                        text = item.destinationAddress,
                                         color = FigmaTextWhite,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Light
                                     )
                                 }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = if (item.isCompleted) "Viagem Concluída" else "Viagem Cancelada",
-                                        color = FigmaTextWhite,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Spacer(Modifier.width(5.dp))
-                                    Icon(
-                                        imageVector = if (item.isCompleted) Icons.Default.CheckCircle else Icons.Default.Cancel,
-                                        contentDescription = null,
-                                        tint = if (item.isCompleted) Color.White else FigmaDangerRed,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                }
-                            }
-
-                            Spacer(Modifier.height(10.dp))
-
-                            // Linha 2: Destino com pin verde-água (#10CEAB)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Default.WhereToVote,
-                                    contentDescription = null,
-                                    tint = FigmaTealPrimary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                                Spacer(Modifier.width(10.dp))
-                                Text(
-                                    text = item.destinationAddress,
-                                    color = FigmaTextWhite,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Light
-                                )
                             }
                         }
                     }
@@ -209,6 +275,7 @@ fun SettingsScreen(
     onNavigateMenu: (AppScreen) -> Unit
 ) {
     var sliderVal by remember(maxSeparationDistanceKm) { mutableStateOf(maxSeparationDistanceKm.toFloat()) }
+    var showDeveloperOptions by remember { mutableStateOf(false) }
     var showDbDialog by remember { mutableStateOf(false) }
     var urlInput by remember { mutableStateOf(supabaseProjectUrl) }
     var keyInput by remember { mutableStateOf("") }
@@ -397,7 +464,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Card 3: Status da Conexão Supabase PostGIS (Backend Real)
+                // Card 3: Status da Conexão Supabase PostGIS + Menu Desenvolvedor recolhido
                 Card(
                     colors = CardDefaults.cardColors(containerColor = FigmaSheetBg),
                     shape = RoundedCornerShape(14.dp),
@@ -436,22 +503,56 @@ fun SettingsScreen(
                             text = if (isSupabaseConnected)
                                 "Conectado ao Supabase com extensões PostGIS ativas (geography(Point, 4326) e ST_DWithin)."
                             else
-                                "Operando em modo simulado/local com dados do schema.sql. Toque para conectar um projeto Supabase.",
+                                "Operando em modo simulado/local. Defina SUPABASE_URL e SUPABASE_ANON_KEY no local.properties ao compilar.",
                             color = FigmaTextMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
                         Spacer(Modifier.height(10.dp))
-                        OutlinedButton(
-                            onClick = { showDbDialog = true },
-                            border = androidx.compose.foundation.BorderStroke(1.dp, FigmaTealPrimary),
-                            shape = RoundedCornerShape(8.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showDeveloperOptions = !showDeveloperOptions }
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = if (isSupabaseConnected) "Configurar Conexão" else "Conectar Projeto Supabase",
-                                color = FigmaTealPrimary,
-                                fontSize = 12.sp
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Default.Code,
+                                    contentDescription = null,
+                                    tint = FigmaTextSubtle,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Opções de Desenvolvedor",
+                                    color = FigmaTextLightGray,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Icon(
+                                imageVector = if (showDeveloperOptions) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                contentDescription = null,
+                                tint = FigmaTextSubtle,
+                                modifier = Modifier.size(18.dp)
                             )
+                        }
+                        if (showDeveloperOptions) {
+                            Spacer(Modifier.height(8.dp))
+                            OutlinedButton(
+                                onClick = { showDbDialog = true },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, FigmaTealPrimary),
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isSupabaseConnected) "Sobrescrever Credenciais" else "Conectar Manualmente",
+                                    color = FigmaTealPrimary,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
                 }

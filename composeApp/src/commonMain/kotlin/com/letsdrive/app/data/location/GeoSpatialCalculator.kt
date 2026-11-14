@@ -12,10 +12,7 @@ object GeoSpatialCalculator {
 
     private const val EARTH_RADIUS_KM = 6371.0088
 
-    /**
-     * Equivalente ao `ST_Distance(a::geography, b::geography) / 1000.0` do PostGIS.
-     */
-    fun distanceKm(a: LatLng, b: LatLng): Double {
+    private fun rawDistanceKm(a: LatLng, b: LatLng): Double {
         val dLat = toRadians(b.latitude - a.latitude)
         val dLon = toRadians(b.longitude - a.longitude)
         val lat1 = toRadians(a.latitude)
@@ -25,7 +22,14 @@ object GeoSpatialCalculator {
         val sinDLon = sin(dLon / 2.0)
         val h = sinDLat * sinDLat + cos(lat1) * cos(lat2) * sinDLon * sinDLon
         val c = 2.0 * atan2(sqrt(h.coerceIn(0.0, 1.0)), sqrt((1.0 - h).coerceIn(0.0, 1.0)))
-        val rawKm = EARTH_RADIUS_KM * c
+        return EARTH_RADIUS_KM * c
+    }
+
+    /**
+     * Equivalente ao `ST_Distance(a::geography, b::geography) / 1000.0` do PostGIS.
+     */
+    fun distanceKm(a: LatLng, b: LatLng): Double {
+        val rawKm = rawDistanceKm(a, b)
         return (rawKm * 10.0).roundToInt() / 10.0
     }
 
@@ -125,6 +129,85 @@ object GeoSpatialCalculator {
             }
         }
         return Double.fromBits(bits)
+    }
+
+    /**
+     * Encontra o índice do vértice da polilinha mais próximo da coordenada informada.
+     */
+    fun findNearestVertexIndex(point: LatLng, polyline: List<LatLng>): Int {
+        if (polyline.isEmpty()) return 0
+        var bestIdx = 0
+        var bestDist = Double.MAX_VALUE
+        for (idx in polyline.indices) {
+            val d = rawDistanceKm(point, polyline[idx])
+            if (d < bestDist) {
+                bestDist = d
+                bestIdx = idx
+            }
+        }
+        return bestIdx
+    }
+
+    /**
+     * Soma a distância restante ao longo dos segmentos da polilinha a partir de `fromIndex`.
+     */
+    fun remainingPolylineDistanceKm(polyline: List<LatLng>, fromIndex: Int): Double {
+        if (polyline.size < 2) return 0.0
+        val safeStart = fromIndex.coerceIn(0, polyline.lastIndex - 1)
+        var totalKm = 0.0
+        for (i in safeStart until polyline.lastIndex) {
+            totalKm += rawDistanceKm(polyline[i], polyline[i + 1])
+        }
+        return totalKm
+    }
+
+    /**
+     * Avança `advanceKm` ao longo da polilinha a partir de `startIndex`, interpolando no segmento final.
+     */
+    fun advanceAlongPolylineByKm(polyline: List<LatLng>, startIndex: Int, advanceKm: Double): LatLng {
+        if (polyline.isEmpty()) return LatLng(0.0, 0.0)
+        if (polyline.size == 1) return polyline.first()
+        val safeStart = startIndex.coerceIn(0, polyline.lastIndex)
+        if (advanceKm <= 0.0 || safeStart >= polyline.lastIndex) return polyline[safeStart]
+
+        var accumulated = 0.0
+        for (i in safeStart until polyline.lastIndex) {
+            val segStart = polyline[i]
+            val segEnd = polyline[i + 1]
+            val segLen = rawDistanceKm(segStart, segEnd)
+            if (accumulated + segLen >= advanceKm && segLen > 0.0001) {
+                val fraction = ((advanceKm - accumulated) / segLen).coerceIn(0.0, 1.0)
+                return LatLng(
+                    latitude = segStart.latitude + (segEnd.latitude - segStart.latitude) * fraction,
+                    longitude = segStart.longitude + (segEnd.longitude - segStart.longitude) * fraction
+                )
+            }
+            accumulated += segLen
+        }
+        return polyline.last()
+    }
+
+    /**
+     * Calcula um ponto de reencontro ao longo da polilinha da rota real (`routeGeometry`),
+     * sempre à frente do participante mais adiantado para que ninguém precise dar ré ou retornar.
+     */
+    fun computeRouteAwareMeetingPoint(
+        movingLocations: List<LatLng>,
+        destination: LatLng,
+        routeGeometry: List<LatLng>
+    ): LatLng {
+        if (routeGeometry.size >= 2 && movingLocations.isNotEmpty()) {
+            val indices = movingLocations.map { findNearestVertexIndex(it, routeGeometry) }
+            val furthestAheadIdx = indices.maxOrNull() ?: 0
+            val remainingKm = remainingPolylineDistanceKm(routeGeometry, furthestAheadIdx)
+            val advanceKm = (remainingKm * 0.35)
+                .coerceIn(1.5, 4.5)
+                .coerceAtMost((remainingKm - 0.3).coerceAtLeast(0.0))
+            return advanceAlongPolylineByKm(routeGeometry, furthestAheadIdx, advanceKm)
+        }
+        val leader = movingLocations.firstOrNull() ?: destination
+        val separated = movingLocations.lastOrNull() ?: leader
+        return computeConvergenceMeetingPoint(leader, separated, destination)
     }
 
     /**

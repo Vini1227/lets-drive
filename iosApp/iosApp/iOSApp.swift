@@ -8,6 +8,9 @@ struct iOSApp: App {
             ContentView()
                 .ignoresSafeArea(.all)
                 .preferredColorScheme(.dark)
+                .onOpenURL { url in
+                    PlatformShareAndQr_iosKt.emitIosDeepLink(url: url.absoluteString)
+                }
         }
     }
 }

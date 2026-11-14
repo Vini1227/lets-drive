@@ -35,9 +35,10 @@ object QrCodeEncoder {
 
     fun buildQrPayload(inviteCode: String): String {
         val normalized = normalizeInviteCode(inviteCode)
-        val urlCandidate = "https://letsdrive.app/$normalized"
-        return if (urlCandidate.encodeToByteArray().size <= MAX_PAYLOAD_BYTES) {
-            urlCandidate
+        val clean = normalized.removePrefix("#")
+        val deepLinkCandidate = "letsdrive://join/$clean"
+        return if (deepLinkCandidate.encodeToByteArray().size <= MAX_PAYLOAD_BYTES) {
+            deepLinkCandidate
         } else {
             normalized
         }
@@ -57,7 +58,12 @@ object QrCodeEncoder {
         if (trimmed.isBlank()) return null
         val upper = trimmed.uppercase()
 
-        val urlRegex = Regex("""(?:[?&](?:JOIN|CODE)=|/JOIN/|LETSDRIVE\.APP/)#?([A-Z0-9]{4,10})""")
+        val deepLinkRegex = Regex("""LETSDRIVE://(?:JOIN/)?#?([A-Z0-9]{4,10})""")
+        deepLinkRegex.find(upper)?.groupValues?.getOrNull(1)?.let { code ->
+            return "#$code"
+        }
+
+        val urlRegex = Regex("""(?:LETSDRIVE\.APP/(?:JOIN/)?|[?&](?:JOIN|CODE)=|/JOIN/)#?([A-Z0-9]{4,10})""")
         urlRegex.find(upper)?.groupValues?.getOrNull(1)?.let { code ->
             return "#$code"
         }

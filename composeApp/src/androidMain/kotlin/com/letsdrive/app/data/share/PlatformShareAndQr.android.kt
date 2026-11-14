@@ -39,6 +39,6 @@ actual object PlatformShareAndQr {
         }.getOrNull()
     }
 
-    actual fun consumeInitialInviteCodeFromLaunch(): String? = null
+    actual fun consumeInitialInviteCodeFromLaunch(): String? = DeepLinkBus.consumePendingCode()
 }
 

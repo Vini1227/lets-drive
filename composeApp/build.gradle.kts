@@ -1,6 +1,8 @@
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.jetbrains.kotlin.gradle.tasks.KotlinCompilationTask
+import java.util.Properties
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
@@ -8,6 +10,46 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinSerialization)
+}
+
+val buildKonfigDir = layout.buildDirectory.dir("generated/buildkonfig/commonMain/kotlin")
+
+val generateBuildKonfig = tasks.register("generateBuildKonfig") {
+    val outputDir = buildKonfigDir
+    val localPropsFile = rootProject.file("local.properties")
+    outputs.dir(outputDir)
+    if (localPropsFile.exists()) {
+        inputs.file(localPropsFile)
+    }
+    val envUrl = System.getenv("SUPABASE_URL").orEmpty()
+    val envKey = System.getenv("SUPABASE_ANON_KEY").orEmpty()
+    inputs.property("envUrl", envUrl)
+    inputs.property("envKey", envKey)
+
+    doLast {
+        val props = Properties()
+        if (localPropsFile.exists()) {
+            localPropsFile.inputStream().use { props.load(it) }
+        }
+        val supabaseUrl = props.getProperty("SUPABASE_URL")?.trim()?.takeIf { it.isNotEmpty() } ?: envUrl
+        val supabaseAnonKey = props.getProperty("SUPABASE_ANON_KEY")?.trim()?.takeIf { it.isNotEmpty() } ?: envKey
+
+        fun escapeKotlinLiteral(value: String): String =
+            value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+
+        val targetFile = outputDir.get().file("com/letsdrive/app/BuildKonfig.kt").asFile
+        targetFile.parentFile.mkdirs()
+        targetFile.writeText(
+            """
+            |package com.letsdrive.app
+            |
+            |object BuildKonfig {
+            |    const val SUPABASE_URL: String = "${escapeKotlinLiteral(supabaseUrl)}"
+            |    const val SUPABASE_ANON_KEY: String = "${escapeKotlinLiteral(supabaseAnonKey)}"
+            |}
+            |""".trimMargin()
+        )
+    }
 }
 
 kotlin {
@@ -57,25 +99,35 @@ kotlin {
             implementation(compose.ui)
             implementation(compose.components.resources)
         }
-        commonMain.dependencies {
-            implementation(compose.runtime)
-            implementation(compose.foundation)
-            implementation(compose.material3)
-            implementation(compose.materialIconsExtended)
-            implementation(compose.ui)
-            implementation(compose.components.resources)
-            implementation(compose.components.uiToolingPreview)
-            implementation(libs.androidx.lifecycle.viewmodel)
-            implementation(libs.androidx.lifecycle.runtime.compose)
-            implementation(libs.kotlinx.coroutines.core)
-            implementation(libs.kotlinx.serialization.json)
-            implementation(project.dependencies.platform(libs.supabase.bom))
-            implementation(libs.supabase.postgrest)
-            implementation(libs.supabase.auth)
-            implementation(libs.supabase.realtime)
-            implementation(libs.ktor.client.core)
+        commonMain {
+            kotlin.srcDir(generateBuildKonfig)
+            dependencies {
+                implementation(compose.runtime)
+                implementation(compose.foundation)
+                implementation(compose.material3)
+                implementation(compose.materialIconsExtended)
+                implementation(compose.ui)
+                implementation(compose.components.resources)
+                implementation(compose.components.uiToolingPreview)
+                implementation(libs.androidx.lifecycle.viewmodel)
+                implementation(libs.androidx.lifecycle.runtime.compose)
+                implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.kotlinx.serialization.json)
+                implementation(project.dependencies.platform(libs.supabase.bom))
+                implementation(libs.supabase.postgrest)
+                implementation(libs.supabase.auth)
+                implementation(libs.supabase.realtime)
+                implementation(libs.ktor.client.core)
+            }
+        }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
         }
     }
+}
+
+tasks.withType<KotlinCompilationTask<*>>().configureEach {
+    dependsOn(generateBuildKonfig)
 }
 
 compose.resources {

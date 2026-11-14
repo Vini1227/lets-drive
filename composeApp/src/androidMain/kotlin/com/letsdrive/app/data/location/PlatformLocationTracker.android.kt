@@ -11,16 +11,22 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import com.letsdrive.app.model.LatLng
 import kotlinx.coroutines.channels.awaitClose
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 object AndroidLocationHolder {
     var appContext: Context? = null
         private set
+
+    var permissionRequestCallback: (() -> Unit)? = null
+
+    private val _permissionEpoch = MutableStateFlow(0)
+    val permissionEpoch: StateFlow<Int> = _permissionEpoch.asStateFlow()
 
     fun init(context: Context) {
         appContext = context.applicationContext
@@ -38,106 +44,201 @@ object AndroidLocationHolder {
         ) == PackageManager.PERMISSION_GRANTED
         return fine || coarse
     }
+
+    fun notifyPermissionResult() {
+        _permissionEpoch.value += 1
+    }
+
+    fun requestLocationPermission() {
+        permissionRequestCallback?.invoke()
+    }
 }
 
 actual class PlatformLocationTracker actual constructor() {
+
+    actual fun requestPermission() {
+        AndroidLocationHolder.requestLocationPermission()
+    }
 
     @SuppressLint("MissingPermission")
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
         val context = AndroidLocationHolder.appContext
         val locationManager = context?.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
 
-        var receivedRealGps = false
+        var listenerRegistered = false
+        var receivedRealFix = false
+
+        fun isAnyProviderEnabled(): Boolean {
+            val mgr = locationManager ?: return false
+            val gps = runCatching { mgr.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+            val net = runCatching { mgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+            return gps || net
+        }
 
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                receivedRealGps = true
+                receivedRealFix = true
                 val speedKmh = if (location.hasSpeed()) {
                     (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
-                } else 68
+                } else {
+                    0
+                }
+                val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
                 trySend(
                     LocationSample(
                         coordinates = LatLng(location.latitude, location.longitude),
                         speedKmh = speedKmh,
-                        accuracyMeters = if (location.hasAccuracy()) location.accuracy else 6f,
-                        isHardwareGps = true
+                        accuracyMeters = accuracy,
+                        isHardwareGps = true,
+                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
                     )
                 )
             }
 
             @Deprecated("Deprecated in Android API")
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
-            override fun onProviderEnabled(provider: String) {}
-            override fun onProviderDisabled(provider: String) {}
+
+            override fun onProviderEnabled(provider: String) {
+                if (!receivedRealFix) {
+                    trySend(
+                        LocationSample(
+                            coordinates = null,
+                            speedKmh = 0,
+                            accuracyMeters = 0f,
+                            isHardwareGps = false,
+                            status = GpsSignalStatus.SEARCHING_SATELLITES
+                        )
+                    )
+                }
+            }
+
+            override fun onProviderDisabled(provider: String) {
+                if (!isAnyProviderEnabled()) {
+                    trySend(
+                        LocationSample(
+                            coordinates = null,
+                            speedKmh = 0,
+                            accuracyMeters = 0f,
+                            isHardwareGps = false,
+                            status = GpsSignalStatus.PROVIDER_DISABLED
+                        )
+                    )
+                }
+            }
         }
 
-        if (locationManager != null && AndroidLocationHolder.hasLocationPermission()) {
+        fun attachProvidersIfPermitted() {
+            if (!AndroidLocationHolder.hasLocationPermission()) {
+                trySend(
+                    LocationSample(
+                        coordinates = null,
+                        speedKmh = 0,
+                        accuracyMeters = 0f,
+                        isHardwareGps = false,
+                        status = GpsSignalStatus.PERMISSION_DENIED
+                    )
+                )
+                return
+            }
+
+            val mgr = locationManager
+            if (mgr == null) {
+                trySend(
+                    LocationSample(
+                        coordinates = null,
+                        speedKmh = 0,
+                        accuracyMeters = 0f,
+                        isHardwareGps = false,
+                        status = GpsSignalStatus.PROVIDER_DISABLED
+                    )
+                )
+                return
+            }
+
+            if (!isAnyProviderEnabled()) {
+                trySend(
+                    LocationSample(
+                        coordinates = null,
+                        speedKmh = 0,
+                        accuracyMeters = 0f,
+                        isHardwareGps = false,
+                        status = GpsSignalStatus.PROVIDER_DISABLED
+                    )
+                )
+            }
+
+            if (listenerRegistered) return
+            listenerRegistered = true
+
             runCatching {
-                val lastKnown = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                val lastKnown = mgr.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: mgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
                 if (lastKnown != null) {
-                    receivedRealGps = true
-                    val speedKmh = if (lastKnown.hasSpeed()) (lastKnown.speed * 3.6f).roundToInt() else 72
+                    receivedRealFix = true
+                    val speedKmh = if (lastKnown.hasSpeed()) {
+                        (lastKnown.speed * 3.6f).roundToInt().coerceAtLeast(0)
+                    } else {
+                        0
+                    }
                     trySend(
                         LocationSample(
                             coordinates = LatLng(lastKnown.latitude, lastKnown.longitude),
                             speedKmh = speedKmh,
-                            accuracyMeters = lastKnown.accuracy,
-                            isHardwareGps = true
+                            accuracyMeters = if (lastKnown.hasAccuracy()) lastKnown.accuracy else 0f,
+                            isHardwareGps = true,
+                            status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
+                        )
+                    )
+                } else if (isAnyProviderEnabled()) {
+                    trySend(
+                        LocationSample(
+                            coordinates = null,
+                            speedKmh = 0,
+                            accuracyMeters = 0f,
+                            isHardwareGps = false,
+                            status = GpsSignalStatus.SEARCHING_SATELLITES
                         )
                     )
                 }
 
-                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                    locationManager.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER,
-                        intervalMs,
-                        2f,
-                        listener,
-                        Looper.getMainLooper()
-                    )
+                if (mgr.getProvider(LocationManager.GPS_PROVIDER) != null) {
+                    runCatching {
+                        mgr.requestLocationUpdates(
+                            LocationManager.GPS_PROVIDER,
+                            intervalMs,
+                            2f,
+                            listener,
+                            Looper.getMainLooper()
+                        )
+                    }
                 }
-                if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    locationManager.requestLocationUpdates(
-                        LocationManager.NETWORK_PROVIDER,
-                        intervalMs,
-                        5f,
-                        listener,
-                        Looper.getMainLooper()
-                    )
+                if (mgr.getProvider(LocationManager.NETWORK_PROVIDER) != null) {
+                    runCatching {
+                        mgr.requestLocationUpdates(
+                            LocationManager.NETWORK_PROVIDER,
+                            intervalMs,
+                            5f,
+                            listener,
+                            Looper.getMainLooper()
+                        )
+                    }
                 }
+            }.onFailure {
+                listenerRegistered = false
             }
         }
 
-        // Loop de telemetria contínua (caso o GPS esteja em ambiente fechado sem satélite no momento)
-        val fallbackJob = launch {
-            var step = 0
-            while (isActive) {
-                delay(intervalMs)
-                if (!receivedRealGps) {
-                    step++
-                    val progress = (step % 40) / 40.0
-                    val lat = -9.6498 + (-9.5120 - (-9.6498)) * progress * 0.35
-                    val lon = -35.7089 + (-35.6810 - (-35.7089)) * progress * 0.35
-                    val simulatedSpeed = 84 + ((step % 5) - 2) * 2
-                    trySend(
-                        LocationSample(
-                            coordinates = LatLng(lat, lon),
-                            speedKmh = simulatedSpeed,
-                            accuracyMeters = 8.0f,
-                            isHardwareGps = false
-                        )
-                    )
-                }
+        val permissionWatcher = launch {
+            AndroidLocationHolder.permissionEpoch.collect {
+                attachProvidersIfPermitted()
             }
         }
 
         awaitClose {
-            fallbackJob.cancel()
+            permissionWatcher.cancel()
             runCatching {
                 locationManager?.removeUpdates(listener)
             }
         }
     }
 }
-

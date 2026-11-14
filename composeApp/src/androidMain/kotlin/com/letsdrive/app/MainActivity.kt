@@ -1,6 +1,7 @@
 package com.letsdrive.app
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -10,20 +11,54 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.letsdrive.app.data.location.AndroidLocationHolder
+import com.letsdrive.app.data.share.DeepLinkBus
 
 class MainActivity : ComponentActivity() {
 
     private val locationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { _ ->
-        // PlatformLocationTracker e PlatformNotifier detectam as permissões automaticamente
+        AndroidLocationHolder.notifyPermissionResult()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidLocationHolder.init(this)
+        AndroidLocationHolder.permissionRequestCallback = {
+            requestMissingPermissions()
+        }
 
+        handleDeepLinkIntent(intent)
+        requestMissingPermissions()
+
+        setContent {
+            App()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleDeepLinkIntent(intent)
+    }
+
+    private fun handleDeepLinkIntent(targetIntent: Intent?) {
+        val dataUri = targetIntent?.dataString ?: return
+        DeepLinkBus.onDeepLinkReceived(dataUri)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        AndroidLocationHolder.notifyPermissionResult()
+    }
+
+    override fun onDestroy() {
+        AndroidLocationHolder.permissionRequestCallback = null
+        super.onDestroy()
+    }
+
+    private fun requestMissingPermissions() {
         val permissionsToRequest = mutableListOf<String>()
         if (!AndroidLocationHolder.hasLocationPermission()) {
             permissionsToRequest += Manifest.permission.ACCESS_FINE_LOCATION
@@ -37,10 +72,8 @@ class MainActivity : ComponentActivity() {
 
         if (permissionsToRequest.isNotEmpty()) {
             locationPermissionLauncher.launch(permissionsToRequest.toTypedArray())
-        }
-
-        setContent {
-            App()
+        } else {
+            AndroidLocationHolder.notifyPermissionResult()
         }
     }
 }

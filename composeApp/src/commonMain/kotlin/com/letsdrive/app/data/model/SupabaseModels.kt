@@ -58,3 +58,14 @@ data class UserProfileDto(
     @SerialName("updated_at") val updatedAt: String? = null
 )
 
+@Serializable
+data class MeetingPointDto(
+    val id: String? = null,
+    @SerialName("trip_id") val tripId: String,
+    val name: String,
+    val address: String = "",
+    val point: String,
+    @SerialName("proposed_by") val proposedBy: String? = null,
+    @SerialName("created_at") val createdAt: String? = null
+)
+

@@ -43,6 +43,19 @@
 	<string>O Let's Drive precisa da sua localização para exibir sua posição na rota compartilhada com seus amigos.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>O Let's Drive utiliza sua localização em segundo plano para alertar o grupo caso algum veículo ultrapasse a distância máxima configurada.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>com.letsdrive.app</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>letsdrive</string>
+			</array>
+		</dict>
+	</array>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>

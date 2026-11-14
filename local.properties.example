@@ -1,0 +1,5 @@
+# Copie os valores reais para o arquivo local.properties (ignorado no Git)
+# para injetar as credenciais do Supabase em tempo de compilação via BuildKonfig.
+SUPABASE_URL=https://your-project-id.supabase.co
+SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.your_anon_key
+

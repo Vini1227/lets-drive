@@ -21,6 +21,21 @@ class AuthRepository {
         get() = auth.currentUserOrNull()
 
     /**
+     * Garante uma sessão autenticada no Supabase (necessária para `auth.uid()` nas políticas RLS),
+     * reutilizando a sessão atual ou realizando login anônimo transparente.
+     */
+    suspend fun ensureAuthenticatedUser(): Result<UserInfo> {
+        return runCatching {
+            val existing = auth.currentUserOrNull()
+            if (existing != null) return@runCatching existing
+
+            auth.signInAnonymously()
+            auth.currentUserOrNull()
+                ?: error("Não foi possível autenticar no Supabase. Ative 'Anonymous Sign-In' no painel do Supabase ou faça login com e-mail.")
+        }
+    }
+
+    /**
      * Cadastro real via Supabase Auth com e-mail, senha e metadados de perfil (nome e veículo).
      */
     suspend fun signUpWithEmail(

@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.letsdrive.app.data.location.GpsSignalStatus
+import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
 import com.letsdrive.app.model.Trip
 import com.letsdrive.app.state.AppScreen
@@ -38,9 +40,12 @@ fun SharedMapScreen(
     focusedParticipantId: String?,
     confirmedMeetingPointName: String? = null,
     isHardwareGpsActive: Boolean = false,
+    gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
+    isCurrentUserHost: Boolean = true,
     onFocusParticipant: (String) -> Unit,
     onToggleSimulateSeparation: () -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
+    onRequestLocationPermission: () -> Unit = {},
     onConfirmMeetingPoint: (String) -> Unit = {},
     onCompleteTrip: () -> Unit = {},
     onCancelTrip: () -> Unit = {},
@@ -160,6 +165,44 @@ fun SharedMapScreen(
                         selectedLeadingIconColor = FigmaOrangeLogo
                     )
                 )
+            }
+
+            // Banner explícito de status do GPS real (nunca oculta ausência de GPS)
+            AnimatedVisibility(visible = gpsStatus != GpsSignalStatus.ACTIVE_HARDWARE_GPS) {
+                val (gpsTitle, isErrorStyle) = when (gpsStatus) {
+                    GpsSignalStatus.PERMISSION_DENIED -> "Permissão de GPS negada — toque para liberar" to true
+                    GpsSignalStatus.PROVIDER_DISABLED -> "GPS desativado no aparelho — ative a localização" to true
+                    GpsSignalStatus.SEARCHING_SATELLITES -> "Buscando sinal real de GPS..." to false
+                    GpsSignalStatus.ACTIVE_HARDWARE_GPS -> "" to false
+                }
+                val accentColor = if (isErrorStyle) FigmaDangerRed else FigmaOrangeLogo
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(FigmaDarkBg.copy(alpha = 0.92f))
+                        .border(1.dp, accentColor.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                        .clickable(enabled = gpsStatus == GpsSignalStatus.PERMISSION_DENIED) {
+                            onRequestLocationPermission()
+                        }
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (isErrorStyle) Icons.Default.LocationOff else Icons.Default.GpsNotFixed,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = gpsTitle,
+                        color = FigmaTextWhite,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
 
             // Banner de Ponto de Reencontro Confirmado pelo Grupo
@@ -317,6 +360,14 @@ fun SharedMapScreen(
             ) {
                 trip.participants.forEach { p ->
                     val isSep = p.status == ParticipantStatus.SEPARATED
+                    val isStale = p.lastUpdatedSecondsAgo > 60 &&
+                        p.role != ParticipantRole.STATIONARY_HOST
+                    val freshnessLabel = when {
+                        p.role == ParticipantRole.STATIONARY_HOST -> "Fixo no destino"
+                        isStale -> "⚠ Sem sinal (${(p.lastUpdatedSecondsAgo / 60).coerceAtLeast(1)} min)"
+                        p.lastUpdatedSecondsAgo <= 5 -> "Agora"
+                        else -> "há ${p.lastUpdatedSecondsAgo}s"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -326,7 +377,7 @@ fun SharedMapScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = "${p.displayName} • ${p.vehicleLabel}",
                                 color = FigmaTextWhite,
@@ -335,16 +386,24 @@ fun SharedMapScreen(
                             )
                             Text(
                                 text = p.routeNote ?: "",
-                                color = if (isSep) FigmaOrangeLogo else FigmaTextMuted,
+                                color = if (isSep || isStale) FigmaOrangeLogo else FigmaTextMuted,
                                 fontSize = 11.sp
                             )
                         }
-                        Text(
-                            text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
-                            color = if (isSep) FigmaOrangeLogo else FigmaNeonCyan,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
+                                color = if (isSep) FigmaOrangeLogo else FigmaNeonCyan,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = freshnessLabel,
+                                color = if (isStale) FigmaOrangeLogo else FigmaTextMuted,
+                                fontSize = 10.sp,
+                                fontWeight = if (isStale) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
                     }
                 }
 
@@ -397,7 +456,7 @@ fun SharedMapScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Concluir Viagem",
+                            text = if (isCurrentUserHost) "Concluir Viagem" else "Concluir Minha Parte",
                             color = Color.White,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
@@ -423,7 +482,7 @@ fun SharedMapScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Cancelar / Sair",
+                            text = if (isCurrentUserHost) "Cancelar Viagem" else "Sair da Sala",
                             color = FigmaTextWhite,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold

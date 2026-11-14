@@ -134,6 +134,47 @@ fun InteractiveRoadMapCanvas(
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
     var mapZoom by remember { mutableStateOf(12.2f) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
+    var mapStyle by remember { mutableStateOf(MapBaseStyle.DARK_MATTER) }
+
+    val tileRevision = MapTileLoader.revision
+    val tileZ = mapZoom.roundToInt().coerceIn(8, 17)
+    val tileBounds = remember(cameraLat, cameraLon, mapZoom, viewportSize, density, tileZ) {
+        if (viewportSize.width <= 0 || viewportSize.height <= 0) {
+            null
+        } else {
+            val w = viewportSize.width.toDouble()
+            val h = viewportSize.height.toDouble()
+            val worldScale = 256.0 * density.toDouble() * 2.0.pow(mapZoom.toDouble())
+            val camX = lonToMercatorX(cameraLon) * worldScale
+            val camY = latToMercatorY(cameraLat) * worldScale
+            val tilesPerAxis = 1 shl tileZ
+            val minTx = floor(((camX - w * 0.5) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            val maxTx = floor(((camX + w * 0.5) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            val minTy = floor(((camY - h * 0.39) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            val maxTy = floor(((camY + h * 0.61) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            intArrayOf(tileZ, minTx, maxTx, minTy, maxTy)
+        }
+    }
+
+    LaunchedEffect(mapStyle, tileBounds) {
+        val bounds = tileBounds ?: return@LaunchedEffect
+        if (mapStyle == MapBaseStyle.GRID_ONLY) return@LaunchedEffect
+        val z = bounds[0]
+        val minTx = bounds[1]
+        val maxTx = bounds[2]
+        val minTy = bounds[3]
+        val maxTy = bounds[4]
+        if ((maxTx - minTx + 1) * (maxTy - minTy + 1) <= 48) {
+            val visibleCoords = buildList {
+                for (tx in minTx..maxTx) {
+                    for (ty in minTy..maxTy) {
+                        add(TileCoord(mapStyle, z, tx, ty))
+                    }
+                }
+            }
+            MapTileLoader.requestVisibleTiles(visibleCoords)
+        }
+    }
 
     val currentParticipants by rememberUpdatedState(participants)
     val currentOrigin by rememberUpdatedState(originCoordinates)
@@ -322,52 +363,103 @@ fun InteractiveRoadMapCanvas(
                 safetyCount++
             }
 
-            // 2. Oceano Atlântico e brilho urbano costeiro ancorados em LatLng (região de Alagoas)
-            if (cameraLat in -10.8..-8.0 && cameraLon in -36.8..-34.5) {
-                val oceanPath = Path().apply {
-                    val firstOcean = toScreen(coastlineCoords.first())
-                    moveTo(firstOcean.x, firstOcean.y)
-                    coastlineCoords.drop(1).forEach { pt ->
-                        val off = toScreen(pt)
-                        lineTo(off.x, off.y)
-                    }
-                    lineTo(w * 2.5f, -h)
-                    lineTo(w * 2.5f, h * 2.5f)
-                    lineTo(-w, h * 2.5f)
-                    close()
-                }
-                drawPath(path = oceanPath, color = Color(0xFF031930))
+            // 2. Tiles cartográficos reais (CARTO Dark Matter / Voyager + OpenStreetMap) com fallback em grade
+            val bounds = tileBounds
+            var hasAnyRealTile = false
+            if (tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
+                val z = bounds[0]
+                val minTx = bounds[1]
+                val maxTx = bounds[2]
+                val minTy = bounds[3]
+                val maxTy = bounds[4]
+                val tilesPerAxis = 1 shl z
 
-                val shoreGlowPath = Path().apply {
-                    val first = toScreen(coastlineCoords.first())
-                    moveTo(first.x, first.y)
-                    coastlineCoords.drop(1).forEach { pt ->
-                        val off = toScreen(pt)
-                        lineTo(off.x, off.y)
+                if ((maxTx - minTx + 1) * (maxTy - minTy + 1) <= 48) {
+                    for (tx in minTx..maxTx) {
+                        for (ty in minTy..maxTy) {
+                            val resolved = MapTileLoader.getCachedOrParent(TileCoord(mapStyle, z, tx, ty))
+                                ?: continue
+                            hasAnyRealTile = true
+                            val leftPx = (w * 0.5 + ((tx.toDouble() / tilesPerAxis) * worldScale - centerWorldX))
+                            val rightPx = (w * 0.5 + (((tx + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldX))
+                            val topPx = (h * 0.39 + ((ty.toDouble() / tilesPerAxis) * worldScale - centerWorldY))
+                            val bottomPx = (h * 0.39 + (((ty + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldY))
+
+                            val bmp = resolved.bitmap
+                            val srcX = (resolved.srcFractionX * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0))
+                            val srcY = (resolved.srcFractionY * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
+                            val srcW = (resolved.srcFractionSize * bmp.width).roundToInt().coerceIn(1, (bmp.width - srcX).coerceAtLeast(1))
+                            val srcH = (resolved.srcFractionSize * bmp.height).roundToInt().coerceIn(1, (bmp.height - srcY).coerceAtLeast(1))
+
+                            val dstX = floor(leftPx).toInt()
+                            val dstY = floor(topPx).toInt()
+                            val dstW = (ceil(rightPx).toInt() - dstX + 1).coerceAtLeast(1)
+                            val dstH = (ceil(bottomPx).toInt() - dstY + 1).coerceAtLeast(1)
+
+                            drawImage(
+                                image = bmp,
+                                srcOffset = IntOffset(srcX, srcY),
+                                srcSize = IntSize(srcW, srcH),
+                                dstOffset = IntOffset(dstX, dstY),
+                                dstSize = IntSize(dstW, dstH)
+                            )
+                        }
+                    }
+
+                    if (hasAnyRealTile && mapStyle == MapBaseStyle.VOYAGER) {
+                        drawRect(color = Color(0xFF040D1A).copy(alpha = 0.22f))
                     }
                 }
-                drawPath(
-                    path = shoreGlowPath,
-                    color = Color(0xFFF59E0B).copy(alpha = 0.22f),
-                    style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
             }
 
-            // 3. Eixos rodoviários secundários ancorados geograficamente
-            regionalArterialCorridors.forEach { road ->
-                val roadPath = Path().apply {
-                    val p0 = toScreen(road.first())
-                    moveTo(p0.x, p0.y)
-                    road.drop(1).forEach { pt ->
-                        val off = toScreen(pt)
-                        lineTo(off.x, off.y)
+            // Fallback offline regional em grade/linha costeira quando sem tiles ou em modo Grade Offline
+            if (!hasAnyRealTile || mapStyle == MapBaseStyle.GRID_ONLY) {
+                if (cameraLat in -10.8..-8.0 && cameraLon in -36.8..-34.5) {
+                    val oceanPath = Path().apply {
+                        val firstOcean = toScreen(coastlineCoords.first())
+                        moveTo(firstOcean.x, firstOcean.y)
+                        coastlineCoords.drop(1).forEach { pt ->
+                            val off = toScreen(pt)
+                            lineTo(off.x, off.y)
+                        }
+                        lineTo(w * 2.5f, -h)
+                        lineTo(w * 2.5f, h * 2.5f)
+                        lineTo(-w, h * 2.5f)
+                        close()
                     }
+                    drawPath(path = oceanPath, color = Color(0xFF031930))
+
+                    val shoreGlowPath = Path().apply {
+                        val first = toScreen(coastlineCoords.first())
+                        moveTo(first.x, first.y)
+                        coastlineCoords.drop(1).forEach { pt ->
+                            val off = toScreen(pt)
+                            lineTo(off.x, off.y)
+                        }
+                    }
+                    drawPath(
+                        path = shoreGlowPath,
+                        color = Color(0xFFF59E0B).copy(alpha = 0.22f),
+                        style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
                 }
-                drawPath(
-                    path = roadPath,
-                    color = Color(0xFF38BDF8).copy(alpha = 0.22f),
-                    style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
+
+                // 3. Eixos rodoviários secundários ancorados geograficamente
+                regionalArterialCorridors.forEach { road ->
+                    val roadPath = Path().apply {
+                        val p0 = toScreen(road.first())
+                        moveTo(p0.x, p0.y)
+                        road.drop(1).forEach { pt ->
+                            val off = toScreen(pt)
+                            lineTo(off.x, off.y)
+                        }
+                    }
+                    drawPath(
+                        path = roadPath,
+                        color = Color(0xFF38BDF8).copy(alpha = 0.22f),
+                        style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                }
             }
 
             // 4. Raio geodésico máximo de separação (ST_DWithin) projetado em escala métrica real
@@ -703,7 +795,29 @@ fun InteractiveRoadMapCanvas(
             }
         }
 
-        // Controles flutuantes do mapa (Zoom +, Zoom -, Enquadrar Rota, Meu GPS)
+        // Atribuição discreta de dados cartográficos e camada ativa
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 12.dp, bottom = 16.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(FigmaDarkBg.copy(alpha = 0.78f))
+                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 8.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
+                    "Modo Grade Offline"
+                } else {
+                    "© OpenStreetMap contributors • © CARTO"
+                },
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Medium
+            )
+        }
+
+        // Controles flutuantes do mapa (Zoom +, Zoom -, Enquadrar Rota, Camadas, Meu GPS)
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
@@ -732,6 +846,16 @@ fun InteractiveRoadMapCanvas(
             )
             HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
             MapControlIconButton(
+                icon = Icons.Default.Layers,
+                contentDescription = "Alternar camada do mapa (${mapStyle.label})",
+                tint = if (mapStyle == MapBaseStyle.VOYAGER) FigmaTealPrimary else Color.White,
+                onClick = {
+                    val styles = MapBaseStyle.entries
+                    mapStyle = styles[(mapStyle.ordinal + 1) % styles.size]
+                }
+            )
+            HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+            MapControlIconButton(
                 icon = Icons.Default.MyLocation,
                 contentDescription = "Minha localização",
                 tint = FigmaNeonCyan,
@@ -757,7 +881,7 @@ private fun MapControlIconButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(38.dp)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
