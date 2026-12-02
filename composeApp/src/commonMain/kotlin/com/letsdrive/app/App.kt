@@ -34,7 +34,12 @@ fun App() {
                 AppScreen.WELCOME -> {
                     WelcomeScreen(
                         onLoginClick = { stateHolder.navigateTo(AppScreen.LOGIN) },
-                        onRegisterClick = { stateHolder.navigateTo(AppScreen.REGISTER) }
+                        onRegisterClick = { stateHolder.navigateTo(AppScreen.REGISTER) },
+                        isLoading = uiState.isAuthLoading,
+                        errorMessage = uiState.authErrorMessage,
+                        onQuickGuestLogin = { name, vehicle ->
+                            stateHolder.quickGuestLogin(name, vehicle)
+                        }
                     )
                 }
 
@@ -49,8 +54,8 @@ fun App() {
                         onLoginWithEmail = { email, pass ->
                             stateHolder.loginWithEmail(email, pass)
                         },
-                        onGoogleSignInClick = {
-                            stateHolder.loginWithGoogle()
+                        onQuickGuestLogin = { name, vehicle ->
+                            stateHolder.quickGuestLogin(name, vehicle)
                         },
                         onResetPassword = { email ->
                             stateHolder.resetPassword(email)
@@ -70,8 +75,8 @@ fun App() {
                         onRegisterWithEmail = { name, email, vehicle, pass ->
                             stateHolder.registerWithEmail(name, email, vehicle, pass)
                         },
-                        onGoogleSignInClick = {
-                            stateHolder.loginWithGoogle()
+                        onQuickGuestLogin = { name, vehicle ->
+                            stateHolder.quickGuestLogin(name, vehicle)
                         }
                     )
                 }

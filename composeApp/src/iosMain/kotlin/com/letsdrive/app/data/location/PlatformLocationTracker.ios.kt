@@ -14,6 +14,7 @@ import platform.CoreLocation.kCLAuthorizationStatusAuthorizedWhenInUse
 import platform.CoreLocation.kCLAuthorizationStatusDenied
 import platform.CoreLocation.kCLAuthorizationStatusNotDetermined
 import platform.CoreLocation.kCLAuthorizationStatusRestricted
+import platform.CoreLocation.kCLDistanceFilterNone
 import platform.CoreLocation.kCLLocationAccuracyBestForNavigation
 import platform.Foundation.NSError
 import platform.darwin.NSObject
@@ -31,7 +32,7 @@ actual class PlatformLocationTracker actual constructor() {
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
         val manager = CLLocationManager()
         manager.desiredAccuracy = kCLLocationAccuracyBestForNavigation
-        manager.distanceFilter = 2.0
+        manager.distanceFilter = kCLDistanceFilterNone
 
         var hasFixedLocation = false
 

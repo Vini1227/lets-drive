@@ -82,6 +82,57 @@ object SeparationDetector {
         return (nowEpochSec - updatedEpochSec).toInt().coerceAtLeast(0)
     }
 
+    fun computeSimulatedDeviationPoint(
+        anchor: LatLng,
+        maxDistKm: Double,
+        simOffsetProgress: Double = 0.0
+    ): LatLng {
+        val minDeltaLat = ((maxDistKm + 1.5) / 111.0).coerceAtLeast(0.0295)
+        return LatLng(
+            latitude = anchor.latitude + minDeltaLat + (simOffsetProgress * 0.002),
+            longitude = anchor.longitude - 0.0185
+        )
+    }
+
+    private fun createSimulatedDeviationParticipant(
+        referenceLeaderLoc: LatLng,
+        destinationCoords: LatLng,
+        maxDistKm: Double,
+        simOffsetProgress: Double
+    ): Participant {
+        val simLocation = computeSimulatedDeviationPoint(referenceLeaderLoc, maxDistKm, simOffsetProgress)
+        val simDistFromLeaderKm = GeoSpatialCalculator.distanceKm(referenceLeaderLoc, simLocation)
+        val simDistToDestKm = GeoSpatialCalculator.distanceKm(simLocation, destinationCoords)
+        val simSpeed = 82
+        val simEta = GeoSpatialCalculator.estimateEtaMinutes(simDistToDestKm, simSpeed)
+        val isSimAlert = GeoSpatialCalculator.isSeparatedBeyondThreshold(
+            a = referenceLeaderLoc,
+            b = simLocation,
+            thresholdKm = maxDistKm
+        )
+        return Participant(
+            id = "sim-test",
+            displayName = "Veículo Teste",
+            vehicleLabel = "Simulação de Desvio • Em movimento",
+            role = ParticipantRole.MOVING_VEHICLE,
+            colorHex = if (isSimAlert) 0xFFFF7E10 else 0xFF38F0FC,
+            isCurrentUser = false,
+            isHost = false,
+            location = simLocation,
+            speedKmh = simSpeed,
+            distanceToDestinationKm = simDistToDestKm,
+            distanceFromLeaderKm = simDistFromLeaderKm,
+            etaMinutes = simEta,
+            lastUpdatedSecondsAgo = 1,
+            status = if (isSimAlert) ParticipantStatus.SEPARATED else ParticipantStatus.ON_ROUTE,
+            routeNote = if (isSimAlert) {
+                "Afastou-se $simDistFromLeaderKm km (Limite: $maxDistKm km)"
+            } else {
+                "A $simDistFromLeaderKm km na rota • $simSpeed km/h"
+            }
+        )
+    }
+
     fun buildTripState(
         tripId: String = "trip-local",
         origin: String,
@@ -168,43 +219,45 @@ object SeparationDetector {
         )
 
         val otherParticipants = if (remoteParticipants.isNotEmpty()) {
-            remoteParticipants
-        } else if (isSeparated) {
-            val minDeltaLat = ((maxDistKm + 1.5) / 111.0).coerceAtLeast(0.0295)
-            val simLocation = LatLng(
-                latitude = referenceLeaderLoc.latitude + minDeltaLat + (simOffsetProgress * 0.002),
-                longitude = referenceLeaderLoc.longitude - 0.0185
-            )
-            val simDistFromLeaderKm = GeoSpatialCalculator.distanceKm(referenceLeaderLoc, simLocation)
-            val simDistToDestKm = GeoSpatialCalculator.distanceKm(simLocation, destinationCoords)
-            val simSpeed = 82
-            val simEta = GeoSpatialCalculator.estimateEtaMinutes(simDistToDestKm, simSpeed)
-            val isSimAlert = GeoSpatialCalculator.isSeparatedBeyondThreshold(
-                a = referenceLeaderLoc,
-                b = simLocation,
-                thresholdKm = maxDistKm
-            )
-            listOf(
-                Participant(
-                    id = "sim-test",
-                    displayName = "Veículo Teste",
-                    vehicleLabel = "Simulação de Desvio • Em movimento",
-                    role = ParticipantRole.MOVING_VEHICLE,
-                    colorHex = if (isSimAlert) 0xFFFF7E10 else 0xFF38F0FC,
-                    isCurrentUser = false,
-                    isHost = false,
-                    location = simLocation,
-                    speedKmh = simSpeed,
-                    distanceToDestinationKm = simDistToDestKm,
-                    distanceFromLeaderKm = simDistFromLeaderKm,
-                    etaMinutes = simEta,
-                    lastUpdatedSecondsAgo = 1,
-                    status = if (isSimAlert) ParticipantStatus.SEPARATED else ParticipantStatus.ON_ROUTE,
-                    routeNote = if (isSimAlert) {
-                        "Afastou-se $simDistFromLeaderKm km (Limite: $maxDistKm km)"
+            val evaluatedRemotes = if (!isSeparated) {
+                remoteParticipants
+            } else {
+                remoteParticipants.map { p ->
+                    if (p.role == ParticipantRole.STATIONARY_HOST || p.status == ParticipantStatus.SEPARATED) {
+                        p
                     } else {
-                        "A $simDistFromLeaderKm km na rota • $simSpeed km/h"
+                        val recalcDist = GeoSpatialCalculator.distanceKm(referenceLeaderLoc, p.location)
+                        if (GeoSpatialCalculator.isSeparatedBeyondThreshold(referenceLeaderLoc, p.location, maxDistKm)) {
+                            p.copy(
+                                status = ParticipantStatus.SEPARATED,
+                                colorHex = 0xFFFF7E10,
+                                distanceFromLeaderKm = recalcDist,
+                                routeNote = "Afastou-se $recalcDist km (Limite: $maxDistKm km)"
+                            )
+                        } else {
+                            p
+                        }
                     }
+                }
+            }
+            val hasMovingRemote = evaluatedRemotes.any { it.role != ParticipantRole.STATIONARY_HOST }
+            if (isSeparated && !hasMovingRemote) {
+                evaluatedRemotes + createSimulatedDeviationParticipant(
+                    referenceLeaderLoc = referenceLeaderLoc,
+                    destinationCoords = destinationCoords,
+                    maxDistKm = maxDistKm,
+                    simOffsetProgress = simOffsetProgress
+                )
+            } else {
+                evaluatedRemotes
+            }
+        } else if (isSeparated) {
+            listOf(
+                createSimulatedDeviationParticipant(
+                    referenceLeaderLoc = referenceLeaderLoc,
+                    destinationCoords = destinationCoords,
+                    maxDistKm = maxDistKm,
+                    simOffsetProgress = simOffsetProgress
                 )
             )
         } else {

@@ -72,7 +72,8 @@ actual class PlatformLocationTracker actual constructor() {
             val mgr = locationManager ?: return false
             val gps = runCatching { mgr.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
             val net = runCatching { mgr.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
-            return gps || net
+            val fused = runCatching { mgr.isProviderEnabled("fused") }.getOrDefault(false)
+            return gps || net || fused
         }
 
         val listener = object : LocationListener {
@@ -171,8 +172,15 @@ actual class PlatformLocationTracker actual constructor() {
             listenerRegistered = true
 
             runCatching {
-                val lastKnown = mgr.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-                    ?: mgr.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+                val lastKnown = listOf(
+                    "fused",
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+                ).mapNotNull { provider ->
+                    runCatching { mgr.getLastKnownLocation(provider) }.getOrNull()
+                }.maxByOrNull { it.time }
+
                 if (lastKnown != null) {
                     receivedRealFix = true
                     val speedKmh = if (lastKnown.hasSpeed()) {
@@ -201,26 +209,21 @@ actual class PlatformLocationTracker actual constructor() {
                     )
                 }
 
-                if (mgr.getProvider(LocationManager.GPS_PROVIDER) != null) {
+                listOf(
+                    "fused",
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.NETWORK_PROVIDER
+                ).forEach { provider ->
                     runCatching {
-                        mgr.requestLocationUpdates(
-                            LocationManager.GPS_PROVIDER,
-                            intervalMs,
-                            2f,
-                            listener,
-                            Looper.getMainLooper()
-                        )
-                    }
-                }
-                if (mgr.getProvider(LocationManager.NETWORK_PROVIDER) != null) {
-                    runCatching {
-                        mgr.requestLocationUpdates(
-                            LocationManager.NETWORK_PROVIDER,
-                            intervalMs,
-                            5f,
-                            listener,
-                            Looper.getMainLooper()
-                        )
+                        if (mgr.getProvider(provider) != null) {
+                            mgr.requestLocationUpdates(
+                                provider,
+                                intervalMs,
+                                0f,
+                                listener,
+                                Looper.getMainLooper()
+                            )
+                        }
                     }
                 }
             }.onFailure {

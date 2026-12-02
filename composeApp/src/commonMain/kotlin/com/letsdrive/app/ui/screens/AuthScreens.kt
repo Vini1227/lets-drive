@@ -1,7 +1,7 @@
 package com.letsdrive.app.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -20,11 +21,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.letsdrive.app.generated.resources.Res
-import com.letsdrive.app.generated.resources.ic_google_logo
 import com.letsdrive.app.ui.components.LetsDriveBrandLogo
 import com.letsdrive.app.ui.theme.*
-import org.jetbrains.compose.resources.painterResource
 
 /**
  * Tela 1: iPhone 17 - 1 (Boas-vindas com Logo "LET'S DRIVE - Sem desvios.")
@@ -32,8 +30,13 @@ import org.jetbrains.compose.resources.painterResource
 @Composable
 fun WelcomeScreen(
     onLoginClick: () -> Unit,
-    onRegisterClick: () -> Unit
+    onRegisterClick: () -> Unit,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
+    var showQuickLoginDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -43,22 +46,37 @@ fun WelcomeScreen(
         LetsDriveBrandLogo(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 200.dp)
+                .padding(top = 180.dp)
         )
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 60.dp),
+                .padding(bottom = 36.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (!errorMessage.isNullOrBlank()) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = FigmaDangerRed.copy(alpha = 0.18f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.width(268.dp).padding(bottom = 12.dp)
+                ) {
+                    Text(
+                        text = errorMessage,
+                        color = FigmaDangerRed,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(10.dp)
+                    )
+                }
+            }
+
             Box(
                 modifier = Modifier
                     .width(268.dp)
                     .height(52.dp)
                     .clip(RoundedCornerShape(58.dp))
                     .background(FigmaTealPrimary)
-                    .clickable { onLoginClick() },
+                    .clickable(enabled = !isLoading) { onLoginClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -77,7 +95,7 @@ fun WelcomeScreen(
                     .height(52.dp)
                     .clip(RoundedCornerShape(58.dp))
                     .background(FigmaSecondaryButtonBg)
-                    .clickable { onRegisterClick() },
+                    .clickable(enabled = !isLoading) { onRegisterClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
@@ -87,54 +105,186 @@ fun WelcomeScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+
+            Spacer(Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .width(268.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(58.dp))
+                    .background(FigmaSheetBg)
+                    .border(1.dp, FigmaTealPrimary.copy(alpha = 0.65f), RoundedCornerShape(58.dp))
+                    .clickable(enabled = !isLoading) { showQuickLoginDialog = true },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        color = FigmaTealPrimary,
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Conectando...",
+                        color = FigmaTealPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Bolt,
+                        contentDescription = null,
+                        tint = FigmaTealPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Entrar Rápido (Nome e Veículo)",
+                        color = FigmaTealPrimary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
+    }
+
+    if (showQuickLoginDialog) {
+        QuickGuestLoginDialog(
+            onDismiss = { showQuickLoginDialog = false },
+            onConfirm = { guestName, guestVehicle ->
+                showQuickLoginDialog = false
+                onQuickGuestLogin(guestName, guestVehicle)
+            }
+        )
     }
 }
 
+@Composable
+private fun QuickGuestLoginDialog(
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, vehicle: String) -> Unit
+) {
+    var guestName by remember { mutableStateOf("") }
+    var guestVehicle by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = FigmaSheetBg,
+        title = {
+            Text(
+                text = "Entrada Rápida na Viagem",
+                color = FigmaTextWhite,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
+        },
+        text = {
+            Column {
+                Text(
+                    text = "Entre direto sem senha para criar ou participar de uma viagem sincronizada em tempo real.",
+                    color = FigmaTextMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+                Spacer(Modifier.height(12.dp))
+                Text("Seu Nome", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = guestName,
+                    onValueChange = { guestName = it },
+                    placeholder = {
+                        Text("Ex: Caio / Prof. Silva", color = FigmaTextWhite.copy(alpha = 0.3f), fontSize = 12.sp)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(7.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FigmaTealPrimary,
+                        unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
+                        focusedTextColor = FigmaTextWhite,
+                        unfocusedTextColor = FigmaTextWhite
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                Text("Seu Veículo / Status", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(4.dp))
+                OutlinedTextField(
+                    value = guestVehicle,
+                    onValueChange = { guestVehicle = it },
+                    placeholder = {
+                        Text("Ex: Fiat Uno / Aguardando", color = FigmaTextWhite.copy(alpha = 0.3f), fontSize = 12.sp)
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(7.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FigmaTealPrimary,
+                        unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
+                        focusedTextColor = FigmaTextWhite,
+                        unfocusedTextColor = FigmaTextWhite
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(guestName, guestVehicle) },
+                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
+            ) {
+                Text("Entrar Agora", color = Color.White, fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar", color = FigmaTextMuted)
+            }
+        }
+    )
+}
+
 /**
- * Componente reutilizável para o botão oficial "Entrar com o Google" (fiel ao iPhone 17 - 2 e diretrizes Google).
+ * Botão secundário reutilizável para entrada rápida sem necessidade de e-mail/OAuth.
  */
 @Composable
-private fun GoogleSignInButton(
+private fun QuickGuestOutlineButton(
     text: String,
+    enabled: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = Color.White,
-        shadowElevation = 2.dp,
+    Row(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(FigmaSheetBg)
+            .border(1.dp, FigmaTealPrimary.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+            .clickable(enabled = enabled) { onClick() },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            Image(
-                painter = painterResource(Res.drawable.ic_google_logo),
-                contentDescription = "Logo do Google",
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = text,
-                color = Color(0xFF1F1F1F),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
+        Icon(
+            imageVector = Icons.Default.Bolt,
+            contentDescription = null,
+            tint = FigmaTealPrimary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = text,
+            color = FigmaTealPrimary,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
 /**
- * Tela 2: iPhone 17 - 2 ("Entre na sua conta" + Usuário + Senha + Entrar + Google)
+ * Tela 2: iPhone 17 - 2 ("Entre na sua conta" + Usuário + Senha + Entrar)
  */
 @Composable
 fun LoginScreen(
@@ -145,12 +295,13 @@ fun LoginScreen(
     infoMessage: String? = null,
     isLoading: Boolean = false,
     onLoginWithEmail: (email: String, pass: String) -> Unit = { _, _ -> },
-    onGoogleSignInClick: () -> Unit = {},
+    onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> },
     onResetPassword: (email: String) -> Unit = {}
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
+    var showQuickLoginDialog by remember { mutableStateOf(false) }
     var resetEmailInput by remember { mutableStateOf("") }
 
     Column(
@@ -349,14 +500,10 @@ fun LoginScreen(
 
             Spacer(Modifier.height(18.dp))
 
-            // Botão oficial "Entrar com o Google" com logo vetorial nítido
-            GoogleSignInButton(
-                text = "Entrar com o Google",
-                onClick = {
-                    if (!isLoading) {
-                        onGoogleSignInClick()
-                    }
-                }
+            QuickGuestOutlineButton(
+                text = "Entrar Rápido sem E-mail",
+                enabled = !isLoading,
+                onClick = { showQuickLoginDialog = true }
             )
         }
 
@@ -368,6 +515,16 @@ fun LoginScreen(
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.clickable { onNavigateToRegister() }
+        )
+    }
+
+    if (showQuickLoginDialog) {
+        QuickGuestLoginDialog(
+            onDismiss = { showQuickLoginDialog = false },
+            onConfirm = { guestName, guestVehicle ->
+                showQuickLoginDialog = false
+                onQuickGuestLogin(guestName, guestVehicle)
+            }
         )
     }
 
@@ -443,12 +600,13 @@ fun RegisterScreen(
     errorMessage: String? = null,
     isLoading: Boolean = false,
     onRegisterWithEmail: (name: String, email: String, vehicle: String, pass: String) -> Unit = { _, _, _, _ -> },
-    onGoogleSignInClick: () -> Unit = {}
+    onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var vehicle by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var showQuickLoginDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -611,14 +769,21 @@ fun RegisterScreen(
 
             Spacer(Modifier.height(14.dp))
 
-            GoogleSignInButton(
-                text = "Cadastrar com o Google",
-                onClick = {
-                    if (!isLoading) {
-                        onGoogleSignInClick()
-                    }
-                }
+            QuickGuestOutlineButton(
+                text = "Entrar Rápido sem E-mail",
+                enabled = !isLoading,
+                onClick = { showQuickLoginDialog = true }
             )
         }
+    }
+
+    if (showQuickLoginDialog) {
+        QuickGuestLoginDialog(
+            onDismiss = { showQuickLoginDialog = false },
+            onConfirm = { guestName, guestVehicle ->
+                showQuickLoginDialog = false
+                onQuickGuestLogin(guestName, guestVehicle)
+            }
+        )
     }
 }

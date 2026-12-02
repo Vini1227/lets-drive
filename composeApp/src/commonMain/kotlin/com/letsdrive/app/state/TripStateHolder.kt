@@ -256,6 +256,27 @@ class TripStateHolder(
         }
     }
 
+    private fun currentEffectiveUserLocation(state: AppUiState = _uiState.value): LatLng {
+        return if (state.isSimulatingSeparation && state.userRole != ParticipantRole.STATIONARY_HOST) {
+            SeparationDetector.computeSimulatedDeviationPoint(
+                anchor = lastKnownUserLocation,
+                maxDistKm = state.maxSeparationDistanceKm
+            )
+        } else {
+            lastKnownUserLocation
+        }
+    }
+
+    private fun currentEffectiveSpeedKmh(state: AppUiState = _uiState.value): Int {
+        return if (state.isSimulatingSeparation && state.userRole != ParticipantRole.STATIONARY_HOST) {
+            78
+        } else if (hasHardwareGpsFix) {
+            lastKnownSpeedKmh
+        } else {
+            0
+        }
+    }
+
     private fun isValidEmail(email: String): Boolean {
         val trimmed = email.trim()
         val atIdx = trimmed.indexOf('@')
@@ -323,7 +344,7 @@ class TripStateHolder(
                                 syncRemoteTripSnapshot(
                                     tripId = tripId,
                                     leaderParticipantId = participantId,
-                                    currentUserLoc = lastKnownUserLocation,
+                                    currentUserLoc = currentEffectiveUserLocation(),
                                     forceSeparationCheck = false
                                 )
                             }
@@ -342,7 +363,7 @@ class TripStateHolder(
                         syncRemoteTripSnapshot(
                             tripId = tripId,
                             leaderParticipantId = participantId,
-                            currentUserLoc = lastKnownUserLocation,
+                            currentUserLoc = currentEffectiveUserLocation(),
                             forceSeparationCheck = true
                         )
                     }
@@ -420,8 +441,8 @@ class TripStateHolder(
         userDisplayName: String = "Você (${state.userName})",
         userVehicleName: String = state.userVehicle,
         userRole: ParticipantRole = state.userRole,
-        userLocation: LatLng = lastKnownUserLocation,
-        userSpeedKmh: Int = lastKnownSpeedKmh,
+        userLocation: LatLng = currentEffectiveUserLocation(state),
+        userSpeedKmh: Int = currentEffectiveSpeedKmh(state),
         confirmedMeetingPointId: String? = cachedConfirmedMeetingPointId ?: state.confirmedMeetingPointName?.let { "mp1" },
         simOffsetProgress: Double = 0.0
     ): Trip {
@@ -914,8 +935,21 @@ class TripStateHolder(
                     lastKnownSpeedKmh = sample.speedKmh
                 }
 
-                val effectiveCoords = sampleCoords ?: lastKnownUserLocation
-                val effectiveSpeed = if (hasRealHardwareFix) sample.speedKmh else 0
+                val effectiveCoords = if (currentState.isSimulatingSeparation && currentState.userRole != ParticipantRole.STATIONARY_HOST) {
+                    SeparationDetector.computeSimulatedDeviationPoint(
+                        anchor = lastKnownUserLocation,
+                        maxDistKm = currentState.maxSeparationDistanceKm
+                    )
+                } else {
+                    sampleCoords ?: lastKnownUserLocation
+                }
+                val effectiveSpeed = if (currentState.isSimulatingSeparation && currentState.userRole != ParticipantRole.STATIONARY_HOST) {
+                    78
+                } else if (hasRealHardwareFix) {
+                    sample.speedKmh
+                } else {
+                    0
+                }
 
                 if (currentState.isSharingLocation) {
                     val simWave = ((telemetryTick % 10) - 5) * 0.15
@@ -979,11 +1013,12 @@ class TripStateHolder(
                 if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && currentState.isSharingLocation) {
                     val uploadCoords = when {
                         currentState.userRole == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
-                        hasRealHardwareFix && (sample.accuracyMeters <= 0f || sample.accuracyMeters <= 150f) -> sampleCoords
+                        currentState.isSimulatingSeparation -> effectiveCoords
+                        hasRealHardwareFix && (sample.accuracyMeters <= 0f || sample.accuracyMeters <= 5000f) -> sampleCoords
                         else -> null
                     }
                     if (uploadCoords != null) {
-                        val uploadSpeed = if (currentState.userRole == ParticipantRole.STATIONARY_HOST) 0 else sample.speedKmh
+                        val uploadSpeed = if (currentState.userRole == ParticipantRole.STATIONARY_HOST) 0 else effectiveSpeed
                         pendingUploadLocation.value = UploadLocationPayload(
                             tripId = remoteTripId,
                             participantId = remotePartId,
@@ -992,6 +1027,38 @@ class TripStateHolder(
                             immediate = false
                         )
                     }
+                }
+            }
+        }
+
+        // Keep-alive heartbeat para evitar falso "Sem sinal há 1 min" enquanto o grupo apresenta parado
+        viewModelScope.launch {
+            while (true) {
+                delay(20_000L)
+                val remoteTripId = activeRemoteTripId
+                val remotePartId = activeRemoteParticipantId
+                val currentState = _uiState.value
+                if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && currentState.isSharingLocation) {
+                    if (hasHardwareGpsFix) {
+                        lastHardwareFixMark = TimeSource.Monotonic.markNow()
+                    }
+                    val heartbeatCoords = when {
+                        currentState.userRole == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
+                        currentState.isSimulatingSeparation || hasHardwareGpsFix -> currentEffectiveUserLocation(currentState)
+                        else -> cachedOriginCoords
+                    }
+                    val heartbeatSpeed = if (currentState.userRole == ParticipantRole.STATIONARY_HOST) {
+                        0
+                    } else {
+                        currentEffectiveSpeedKmh(currentState)
+                    }
+                    pendingUploadLocation.value = UploadLocationPayload(
+                        tripId = remoteTripId,
+                        participantId = remotePartId,
+                        coords = heartbeatCoords,
+                        speedKmh = heartbeatSpeed,
+                        immediate = true
+                    )
                 }
             }
         }
@@ -1141,6 +1208,16 @@ class TripStateHolder(
             result.onSuccess {
                 val role = _uiState.value.userRole
                 storageManager.persistSession(cleanName, cleanName, cleanVehicle, cleanEmail, role)
+                authRepo.currentUser?.id?.let { uid ->
+                    tripRepo.upsertUserProfile(
+                        UserProfileDto(
+                            userId = uid,
+                            displayName = cleanName,
+                            vehicleLabel = cleanVehicle,
+                            defaultRole = role.name
+                        )
+                    )
+                }
                 _uiState.update {
                     it.copy(
                         isAuthLoading = false,
@@ -1320,6 +1397,66 @@ class TripStateHolder(
         }
     }
 
+    fun quickGuestLogin(nameInput: String, vehicleInput: String) {
+        val cleanName = nameInput.trim().ifBlank { "Viajante" }
+        val cleanVehicle = vehicleInput.trim().ifBlank { "Meu Veículo" }
+        val role = _uiState.value.userRole
+
+        if (!SupabaseConfig.isConfigured) {
+            storageManager.persistSession(cleanName, cleanName, cleanVehicle, "", role)
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = null,
+                    authInfoMessage = null,
+                    userName = cleanName,
+                    userHandle = cleanName,
+                    userVehicle = cleanVehicle,
+                    userEmail = "",
+                    currentScreen = AppScreen.HOME
+                )
+            }
+            return
+        }
+
+        _uiState.update { it.copy(isAuthLoading = true, authErrorMessage = null, authInfoMessage = null) }
+        viewModelScope.launch {
+            val authUser = authRepo.ensureAuthenticatedUser().getOrElse { err ->
+                _uiState.update {
+                    it.copy(
+                        isAuthLoading = false,
+                        authErrorMessage = err.message ?: "Erro ao conectar no Supabase para entrada rápida."
+                    )
+                }
+                return@launch
+            }
+
+            storageManager.persistSession(cleanName, cleanName, cleanVehicle, "", role)
+            tripRepo.upsertUserProfile(
+                UserProfileDto(
+                    userId = authUser.id,
+                    displayName = cleanName,
+                    vehicleLabel = cleanVehicle,
+                    defaultRole = role.name
+                )
+            )
+            authRepo.updateUserMetadata(cleanName, cleanVehicle, role.name)
+
+            _uiState.update {
+                it.copy(
+                    isAuthLoading = false,
+                    authErrorMessage = null,
+                    authInfoMessage = null,
+                    userName = cleanName,
+                    userHandle = cleanName,
+                    userVehicle = cleanVehicle,
+                    userEmail = "",
+                    currentScreen = AppScreen.HOME
+                )
+            }
+        }
+    }
+
     fun confirmDestinationAndGenerateRoom(
         origin: String,
         destination: String,
@@ -1489,21 +1626,23 @@ class TripStateHolder(
                         !_uiState.value.isSharingLocation -> null
                         role == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
                         hasHardwareGpsFix -> lastKnownUserLocation
-                        else -> null
+                        else -> cachedOriginCoords
                     }
                     if (!_uiState.value.isSharingLocation) {
                         tripRepo.setParticipantSharingLocation(joinedId, false)
                     } else if (initialCoords != null) {
-                        pendingUploadLocation.value = UploadLocationPayload(
-                            tripId = createdTripId,
-                            participantId = joinedId,
-                            coords = initialCoords,
-                            speedKmh = if (role == ParticipantRole.STATIONARY_HOST) 0 else lastKnownSpeedKmh,
-                            immediate = true
+                        uploadLocationPayload(
+                            UploadLocationPayload(
+                                tripId = createdTripId,
+                                participantId = joinedId,
+                                coords = initialCoords,
+                                speedKmh = if (role == ParticipantRole.STATIONARY_HOST || !hasHardwareGpsFix) 0 else lastKnownSpeedKmh,
+                                immediate = true
+                            )
                         )
                     }
                     startRoomRealtimeSubscription(createdTripId, joinedId)
-                    syncRemoteTripSnapshot(createdTripId, joinedId, lastKnownUserLocation, forceSeparationCheck = true)
+                    syncRemoteTripSnapshot(createdTripId, joinedId, currentEffectiveUserLocation(), forceSeparationCheck = true)
                 }
             }
             return
@@ -1738,21 +1877,23 @@ class TripStateHolder(
                         !_uiState.value.isSharingLocation -> null
                         role == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
                         hasHardwareGpsFix -> lastKnownUserLocation
-                        else -> null
+                        else -> cachedOriginCoords
                     }
                     if (!_uiState.value.isSharingLocation) {
                         tripRepo.setParticipantSharingLocation(joinedId, false)
                     } else if (initialCoords != null) {
-                        pendingUploadLocation.value = UploadLocationPayload(
-                            tripId = foundTripId,
-                            participantId = joinedId,
-                            coords = initialCoords,
-                            speedKmh = if (role == ParticipantRole.STATIONARY_HOST) 0 else lastKnownSpeedKmh,
-                            immediate = true
+                        uploadLocationPayload(
+                            UploadLocationPayload(
+                                tripId = foundTripId,
+                                participantId = joinedId,
+                                coords = initialCoords,
+                                speedKmh = if (role == ParticipantRole.STATIONARY_HOST || !hasHardwareGpsFix) 0 else lastKnownSpeedKmh,
+                                immediate = true
+                            )
                         )
                     }
                     startRoomRealtimeSubscription(foundTripId, joinedId)
-                    syncRemoteTripSnapshot(foundTripId, joinedId, lastKnownUserLocation, forceSeparationCheck = true)
+                    syncRemoteTripSnapshot(foundTripId, joinedId, currentEffectiveUserLocation(), forceSeparationCheck = true)
                 }
             }
             return
@@ -1822,29 +1963,67 @@ class TripStateHolder(
         _uiState.update { state ->
             val nextSeparated = !state.isSimulatingSeparation
             val nextMeetingPointName = if (!nextSeparated) null else state.confirmedMeetingPointName
-            if (!nextSeparated && activeRemoteTripId == null) {
-                cachedConfirmedMeetingPointId = null
-                cachedConfirmedMeetingPointName = null
-                cachedConfirmedMeetingPointAddress = null
-                cachedConfirmedMeetingPointCoords = null
-                cachedEnrichedMeetingPoint = null
-                lastMeetingPointEnrichKey = null
+            if (!nextSeparated) {
+                cachedRemoteAlert = null
+                cachedSeparationChecks = emptyMap()
+                if (activeRemoteTripId == null) {
+                    cachedConfirmedMeetingPointId = null
+                    cachedConfirmedMeetingPointName = null
+                    cachedConfirmedMeetingPointAddress = null
+                    cachedConfirmedMeetingPointCoords = null
+                    cachedEnrichedMeetingPoint = null
+                    lastMeetingPointEnrichKey = null
+                }
             }
+            val nextBaseState = state.copy(
+                isSimulatingSeparation = nextSeparated,
+                confirmedMeetingPointName = nextMeetingPointName
+            )
             val updatedTrip = rebuildTripForState(
-                state = state.copy(confirmedMeetingPointName = nextMeetingPointName),
+                state = nextBaseState,
                 isSeparated = nextSeparated,
-                userLocation = state.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation,
+                userLocation = currentEffectiveUserLocation(nextBaseState),
+                userSpeedKmh = currentEffectiveSpeedKmh(nextBaseState),
                 confirmedMeetingPointId = if (nextSeparated) nextMeetingPointName?.let { cachedConfirmedMeetingPointId ?: "mp1" } else null
             )
-            state.copy(
-                isSimulatingSeparation = nextSeparated,
-                confirmedMeetingPointName = nextMeetingPointName,
-                currentTrip = updatedTrip
-            )
+            nextBaseState.copy(currentTrip = updatedTrip)
         }
         val latestTrip = _uiState.value.currentTrip
         scheduleMeetingPointEnrichmentIfNeeded(latestTrip)
         checkAndDispatchSeparationNotification(latestTrip)
+
+        val remoteTripId = activeRemoteTripId
+        val remotePartId = activeRemoteParticipantId
+        if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && _uiState.value.isSharingLocation) {
+            viewModelScope.launch {
+                val snapshot = _uiState.value
+                val targetCoords = if (snapshot.userRole == ParticipantRole.STATIONARY_HOST) {
+                    cachedDestCoords
+                } else {
+                    currentEffectiveUserLocation(snapshot)
+                }
+                val targetSpeed = if (snapshot.userRole == ParticipantRole.STATIONARY_HOST) {
+                    0
+                } else {
+                    currentEffectiveSpeedKmh(snapshot)
+                }
+                uploadLocationPayload(
+                    UploadLocationPayload(
+                        tripId = remoteTripId,
+                        participantId = remotePartId,
+                        coords = targetCoords,
+                        speedKmh = targetSpeed,
+                        immediate = true
+                    )
+                )
+                syncRemoteTripSnapshot(
+                    tripId = remoteTripId,
+                    leaderParticipantId = remotePartId,
+                    currentUserLoc = targetCoords,
+                    forceSeparationCheck = true
+                )
+            }
+        }
     }
 
     fun confirmMeetingPoint(meetingPointName: String) {

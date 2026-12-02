@@ -15,11 +15,51 @@ private fun jsWatchGeolocation(
     onFix: (lat: Double, lon: Double, speedMps: Double, accuracyMeters: Double) -> Unit,
     onError: (code: Int) -> Unit
 ): Int = js(
-    "(() => { try { if (!navigator || !navigator.geolocation) { onError(2); return -1; } return navigator.geolocation.watchPosition(function(pos) { var c = pos.coords || {}; var sp = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? c.speed : -1; var acc = (typeof c.accuracy === 'number' && !isNaN(c.accuracy)) ? c.accuracy : 0; onFix(c.latitude, c.longitude, sp, acc); }, function(err) { onError(err && typeof err.code === 'number' ? err.code : 2); }, { enableHighAccuracy: true, maximumAge: intervalMs, timeout: 15000 }); } catch (e) { onError(2); return -1; } })()"
+    """(() => {
+        try {
+            if (!navigator || !navigator.geolocation) { onError(2); return -1; }
+            window.__ldGeoWatches = window.__ldGeoWatches || {};
+            var key = Math.floor(Math.random() * 1000000000) + 1;
+            var handlePos = function(pos) {
+                var c = pos.coords || {};
+                var sp = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? c.speed : -1;
+                var acc = (typeof c.accuracy === 'number' && !isNaN(c.accuracy)) ? c.accuracy : 0;
+                onFix(c.latitude, c.longitude, sp, acc);
+            };
+            var primaryId = navigator.geolocation.watchPosition(
+                handlePos,
+                function(err) {
+                    var code = err && typeof err.code === 'number' ? err.code : 2;
+                    if (code === 1) { onError(1); return; }
+                    try {
+                        if (window.__ldGeoWatches[key] != null) {
+                            navigator.geolocation.clearWatch(window.__ldGeoWatches[key]);
+                        }
+                        var fallbackId = navigator.geolocation.watchPosition(
+                            handlePos,
+                            function(err2) {
+                                onError(err2 && typeof err2.code === 'number' ? err2.code : 2);
+                            },
+                            { enableHighAccuracy: false, maximumAge: 30000, timeout: 20000 }
+                        );
+                        window.__ldGeoWatches[key] = fallbackId;
+                    } catch (e2) {
+                        onError(code);
+                    }
+                },
+                { enableHighAccuracy: true, maximumAge: intervalMs, timeout: 15000 }
+            );
+            window.__ldGeoWatches[key] = primaryId;
+            return key;
+        } catch (e) {
+            onError(2);
+            return -1;
+        }
+    })()"""
 )
 
 private fun jsClearGeolocationWatch(watchId: Int): Unit = js(
-    "(() => { try { if (watchId >= 0 && typeof navigator !== 'undefined' && navigator.geolocation) { navigator.geolocation.clearWatch(watchId); } } catch (e) {} })()"
+    "(() => { try { if (watchId >= 0 && typeof navigator !== 'undefined' && navigator.geolocation) { var map = window.__ldGeoWatches || {}; var realId = map[watchId] != null ? map[watchId] : watchId; navigator.geolocation.clearWatch(realId); delete map[watchId]; } } catch (e) {} })()"
 )
 
 private fun jsRequestGeolocationOnce(): Unit = js(

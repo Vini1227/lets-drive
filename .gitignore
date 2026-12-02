@@ -7,6 +7,7 @@ build/
 # IDE & Local config
 .idea/
 *.iml
+*.code-workspace
 local.properties
 .DS_Store
 
