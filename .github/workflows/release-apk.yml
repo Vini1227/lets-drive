@@ -1,0 +1,50 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Accept Android SDK licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Build Android APK
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew :composeApp:assembleDebug --no-daemon
+          cp composeApp/build/outputs/apk/debug/composeApp-debug.apk lets-drive.apk
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Let's Drive ${{ github.ref_name }} (APK Android)"
+          body: |
+            ### Novidades da versão ${{ github.ref_name }}
+            - **Mapa corrigido**: camada padrão de ruas nítida (CARTO Voyager + OpenStreetMap), suporte completo a Web (`ktor-client-js`) e auto-enquadramento corrigido.
+            - **Histórico corrigido**: toque no card abre detalhes da viagem com opções claras (*Repetir esta Rota*, *Abrir Mapa Ao Vivo* / *Reentrar na Sala* e *Excluir*), sem abrir viagem vazia na hora.
+            - **Ciclo de viagem e busca**: encerrar ou cancelar limpa a viagem ativa corretamente; endereços digitados são geocodificados antes de criar a sala; leitor de QR não entra sozinho em códigos antigos ao cancelar.
+          files: lets-drive.apk
+          draft: false
+          prerelease: false
