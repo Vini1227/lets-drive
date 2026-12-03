@@ -149,3 +149,9 @@ actual fun MainNavigationShell(
     )
 }
 
+@Composable
+actual fun BindPlatformBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit
+) = Unit
+

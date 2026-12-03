@@ -1110,6 +1110,26 @@ class TripStateHolder(
         }
     }
 
+    fun handleBackPress(): Boolean {
+        return when (_uiState.value.currentScreen) {
+            AppScreen.LOGIN, AppScreen.REGISTER -> {
+                navigateTo(AppScreen.WELCOME)
+                true
+            }
+            AppScreen.CONFIRM_ROUTE,
+            AppScreen.JOIN_CODE,
+            AppScreen.ROOM_CREATED,
+            AppScreen.SHARED_MAP,
+            AppScreen.HISTORY,
+            AppScreen.SETTINGS,
+            AppScreen.PROFILE -> {
+                navigateTo(AppScreen.HOME)
+                true
+            }
+            AppScreen.WELCOME, AppScreen.HOME -> false
+        }
+    }
+
     fun clearAuthError() {
         _uiState.update { it.copy(authErrorMessage = null, authInfoMessage = null) }
     }
@@ -1498,7 +1518,10 @@ class TripStateHolder(
         maxDistanceKm: Double,
         role: ParticipantRole,
         extraStop: String? = null,
-        customTripName: String? = null
+        customTripName: String? = null,
+        explicitOriginCoords: LatLng? = null,
+        explicitDestCoords: LatLng? = null,
+        explicitStopCoords: LatLng? = null
     ) {
         val cleanDest = destination.trim()
         if (cleanDest.isBlank()) {
@@ -1518,10 +1541,18 @@ class TripStateHolder(
         val cleanStop = extraStop?.trim()?.takeIf { it.isNotBlank() }
         val previousPartId = activeRemoteParticipantId
 
-        val originCoords = routeSearchService.resolveCoordinates(cleanOrigin, default = lastKnownUserLocation)
-        val destCoords = routeSearchService.resolveCoordinates(cleanDest, default = cachedDestCoords)
+        explicitOriginCoords?.let { routeSearchService.registerKnownPlace(cleanOrigin, it) }
+        explicitDestCoords?.let { routeSearchService.registerKnownPlace(cleanDest, it) }
+        if (cleanStop != null && explicitStopCoords != null) {
+            routeSearchService.registerKnownPlace(cleanStop, explicitStopCoords)
+        }
+
+        val originCoords = explicitOriginCoords
+            ?: routeSearchService.resolveCoordinates(cleanOrigin, default = lastKnownUserLocation)
+        val destCoords = explicitDestCoords
+            ?: routeSearchService.resolveCoordinates(cleanDest, default = cachedDestCoords)
         val stopCoords = cleanStop?.let {
-            routeSearchService.resolveCoordinates(
+            explicitStopCoords ?: routeSearchService.resolveCoordinates(
                 it,
                 default = LatLng(
                     (originCoords.latitude + destCoords.latitude) / 2.0,
@@ -1548,11 +1579,20 @@ class TripStateHolder(
                     return@launch
                 }
 
-                val metrics = routeSearchService.calculateRoute(
-                    originText = cleanOrigin,
-                    destinationText = cleanDest,
-                    extraStopText = cleanStop
-                )
+                val metrics = if (explicitOriginCoords != null && explicitDestCoords != null && (cleanStop == null || explicitStopCoords != null)) {
+                    routeSearchService.calculateRouteByCoordinates(
+                        originCoords = originCoords,
+                        destCoords = destCoords,
+                        stopCoords = stopCoords,
+                        stopAddress = cleanStop
+                    )
+                } else {
+                    routeSearchService.calculateRoute(
+                        originText = cleanOrigin,
+                        destinationText = cleanDest,
+                        extraStopText = cleanStop
+                    )
+                }
 
                 val stateSnapshot = _uiState.value
                 val createdTrip = tripRepo.createTripWithRetry(

@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.state.TripStateHolder
+import com.letsdrive.app.ui.components.BindPlatformBackHandler
 import com.letsdrive.app.ui.components.MainNavigationShell
 import com.letsdrive.app.ui.screens.*
 import com.letsdrive.app.ui.theme.FigmaDarkBg
@@ -25,6 +26,11 @@ fun App() {
     }
 
     LetsDriveTheme {
+        BindPlatformBackHandler(
+            enabled = uiState.currentScreen != AppScreen.WELCOME && uiState.currentScreen != AppScreen.HOME,
+            onBack = { stateHolder.handleBackPress() }
+        )
+
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = FigmaDarkBg
@@ -81,17 +87,105 @@ fun App() {
                     )
                 }
 
-                // Todas as telas autenticadas compartilham um único menu Liquid Glass com Backdrop Blur
+                // Fluxo focado em tela cheia (sem barra inferior competindo com o mapa ou teclado da busca)
+                AppScreen.JOIN_CODE -> {
+                    JoinCodeScreen(
+                        userHandle = uiState.userHandle,
+                        userVehicle = uiState.userVehicle,
+                        defaultRole = uiState.userRole,
+                        isLoading = uiState.isRoomOperationLoading,
+                        errorMessage = uiState.roomOperationError,
+                        onClearError = { stateHolder.clearRoomError() },
+                        onJoinTrip = { code, role ->
+                            stateHolder.joinTripWithCode(code, role)
+                        },
+                        onCreateNewRouteClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
+                        onNavigateMenu = { target -> stateHolder.navigateTo(target) }
+                    )
+                }
+
+                AppScreen.CONFIRM_ROUTE -> {
+                    ConfirmRouteScreen(
+                        userHandle = uiState.userHandle,
+                        userVehicle = uiState.userVehicle,
+                        initialTripName = if (uiState.currentTrip.inviteCode.isNotBlank()) {
+                            uiState.currentTrip.name
+                        } else {
+                            ""
+                        },
+                        initialOrigin = uiState.currentTrip.originAddress,
+                        initialDestination = uiState.currentTrip.destinationAddress,
+                        initialMaxDistanceKm = uiState.maxSeparationDistanceKm,
+                        initialRole = uiState.userRole,
+                        initialExtraStop = uiState.currentTrip.intermediateStopAddress,
+                        currentUserLocation = uiState.currentTrip.participants.firstOrNull()?.location
+                            ?: uiState.currentTrip.originCoordinates,
+                        isLoading = uiState.isRoomOperationLoading,
+                        errorMessage = uiState.roomOperationError,
+                        onClearError = { stateHolder.clearRoomError() },
+                        onConfirmRoute = { tripName, origin, dest, extraStop, maxDist, role, oCoords, dCoords, sCoords ->
+                            stateHolder.confirmDestinationAndGenerateRoom(
+                                origin = origin,
+                                destination = dest,
+                                maxDistanceKm = maxDist,
+                                role = role,
+                                extraStop = extraStop,
+                                customTripName = tripName,
+                                explicitOriginCoords = oCoords,
+                                explicitDestCoords = dCoords,
+                                explicitStopCoords = sCoords
+                            )
+                        },
+                        onBack = { stateHolder.navigateTo(AppScreen.HOME) },
+                        onNavigateMenu = { target -> stateHolder.navigateTo(target) }
+                    )
+                }
+
+                AppScreen.ROOM_CREATED -> {
+                    RoomCreatedScreen(
+                        trip = uiState.currentTrip,
+                        userHandle = uiState.userHandle,
+                        userVehicle = uiState.userVehicle,
+                        onOpenMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
+                        onShareInviteClick = { stateHolder.shareCurrentTripInvite() },
+                        onCancelTripClick = { stateHolder.cancelCurrentTrip() },
+                        onNavigateMenu = { target -> stateHolder.navigateTo(target) }
+                    )
+                }
+
+                AppScreen.SHARED_MAP -> {
+                    SharedMapScreen(
+                        trip = uiState.currentTrip,
+                        isSharingLocation = uiState.isSharingLocation,
+                        isSimulatingSeparation = uiState.isSimulatingSeparation,
+                        focusedParticipantId = uiState.focusedParticipantId,
+                        focusRequestRevision = uiState.focusRequestRevision,
+                        confirmedMeetingPointName = uiState.confirmedMeetingPointName,
+                        isHardwareGpsActive = uiState.isHardwareGpsActive,
+                        gpsStatus = uiState.gpsStatus,
+                        isCurrentUserHost = uiState.isCurrentUserTripHost,
+                        onFocusParticipant = { id -> stateHolder.focusParticipant(id) },
+                        onToggleSimulateSeparation = { stateHolder.toggleRouteSeparationSimulation() },
+                        onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
+                        onRequestLocationPermission = { stateHolder.requestLocationPermission() },
+                        onConfirmMeetingPoint = { mpName -> stateHolder.confirmMeetingPoint(mpName) },
+                        onCompleteTrip = { stateHolder.completeCurrentTrip() },
+                        onCancelTrip = { stateHolder.cancelCurrentTrip() },
+                        onShareInvite = { stateHolder.shareCurrentTripInvite() },
+                        onNavigateMenu = { target -> stateHolder.navigateTo(target) }
+                    )
+                }
+
+                // Abas principais compartilham o shell de navegação inferior
                 else -> {
                     MainNavigationShell(
                         currentScreen = uiState.currentScreen,
                         onSelectScreen = { screen -> stateHolder.navigateTo(screen) },
                         onPlusButtonClick = {
-                            when (uiState.currentScreen) {
-                                AppScreen.JOIN_CODE -> stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE)
-                                AppScreen.CONFIRM_ROUTE -> stateHolder.navigateTo(AppScreen.JOIN_CODE)
-                                AppScreen.ROOM_CREATED -> stateHolder.navigateTo(AppScreen.SHARED_MAP)
-                                else -> stateHolder.navigateTo(AppScreen.JOIN_CODE)
+                            if (uiState.currentTrip.inviteCode.isNotBlank()) {
+                                stateHolder.navigateTo(AppScreen.SHARED_MAP)
+                            } else {
+                                stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE)
                             }
                         }
                     ) { screen ->
@@ -107,91 +201,6 @@ fun App() {
                                     onSearchDestinationClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
                                     onEnterCodeClick = { stateHolder.navigateTo(AppScreen.JOIN_CODE) },
                                     onOpenActiveMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
-                                    onNavigateMenu = { target -> stateHolder.navigateTo(target) }
-                                )
-                            }
-
-                            AppScreen.JOIN_CODE -> {
-                                JoinCodeScreen(
-                                    userHandle = uiState.userHandle,
-                                    userVehicle = uiState.userVehicle,
-                                    defaultRole = uiState.userRole,
-                                    isLoading = uiState.isRoomOperationLoading,
-                                    errorMessage = uiState.roomOperationError,
-                                    onClearError = { stateHolder.clearRoomError() },
-                                    onJoinTrip = { code, role ->
-                                        stateHolder.joinTripWithCode(code, role)
-                                    },
-                                    onCreateNewRouteClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
-                                    onNavigateMenu = { target -> stateHolder.navigateTo(target) }
-                                )
-                            }
-
-                            AppScreen.CONFIRM_ROUTE -> {
-                                ConfirmRouteScreen(
-                                    userHandle = uiState.userHandle,
-                                    userVehicle = uiState.userVehicle,
-                                    initialTripName = if (uiState.currentTrip.inviteCode.isNotBlank()) {
-                                        uiState.currentTrip.name
-                                    } else {
-                                        ""
-                                    },
-                                    initialOrigin = uiState.currentTrip.originAddress,
-                                    initialDestination = uiState.currentTrip.destinationAddress,
-                                    initialMaxDistanceKm = uiState.maxSeparationDistanceKm,
-                                    initialRole = uiState.userRole,
-                                    initialExtraStop = uiState.currentTrip.intermediateStopAddress,
-                                    currentUserLocation = uiState.currentTrip.participants.firstOrNull()?.location
-                                        ?: uiState.currentTrip.originCoordinates,
-                                    isLoading = uiState.isRoomOperationLoading,
-                                    errorMessage = uiState.roomOperationError,
-                                    onClearError = { stateHolder.clearRoomError() },
-                                    onConfirmRoute = { tripName, origin, dest, extraStop, maxDist, role ->
-                                        stateHolder.confirmDestinationAndGenerateRoom(
-                                            origin = origin,
-                                            destination = dest,
-                                            maxDistanceKm = maxDist,
-                                            role = role,
-                                            extraStop = extraStop,
-                                            customTripName = tripName
-                                        )
-                                    },
-                                    onBack = { stateHolder.navigateTo(AppScreen.HOME) },
-                                    onNavigateMenu = { target -> stateHolder.navigateTo(target) }
-                                )
-                            }
-
-                            AppScreen.ROOM_CREATED -> {
-                                RoomCreatedScreen(
-                                    trip = uiState.currentTrip,
-                                    userHandle = uiState.userHandle,
-                                    userVehicle = uiState.userVehicle,
-                                    onOpenMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
-                                    onShareInviteClick = { stateHolder.shareCurrentTripInvite() },
-                                    onCancelTripClick = { stateHolder.cancelCurrentTrip() },
-                                    onNavigateMenu = { target -> stateHolder.navigateTo(target) }
-                                )
-                            }
-
-                            AppScreen.SHARED_MAP -> {
-                                SharedMapScreen(
-                                    trip = uiState.currentTrip,
-                                    isSharingLocation = uiState.isSharingLocation,
-                                    isSimulatingSeparation = uiState.isSimulatingSeparation,
-                                    focusedParticipantId = uiState.focusedParticipantId,
-                                    focusRequestRevision = uiState.focusRequestRevision,
-                                    confirmedMeetingPointName = uiState.confirmedMeetingPointName,
-                                    isHardwareGpsActive = uiState.isHardwareGpsActive,
-                                    gpsStatus = uiState.gpsStatus,
-                                    isCurrentUserHost = uiState.isCurrentUserTripHost,
-                                    onFocusParticipant = { id -> stateHolder.focusParticipant(id) },
-                                    onToggleSimulateSeparation = { stateHolder.toggleRouteSeparationSimulation() },
-                                    onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
-                                    onRequestLocationPermission = { stateHolder.requestLocationPermission() },
-                                    onConfirmMeetingPoint = { mpName -> stateHolder.confirmMeetingPoint(mpName) },
-                                    onCompleteTrip = { stateHolder.completeCurrentTrip() },
-                                    onCancelTrip = { stateHolder.cancelCurrentTrip() },
-                                    onShareInvite = { stateHolder.shareCurrentTripInvite() },
                                     onNavigateMenu = { target -> stateHolder.navigateTo(target) }
                                 )
                             }

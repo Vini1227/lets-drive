@@ -41,25 +41,27 @@ fun WelcomeScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(FigmaDarkBg)
-            .padding(horizontal = 32.dp, vertical = 48.dp)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 32.dp, vertical = 32.dp)
     ) {
         LetsDriveBrandLogo(
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 180.dp)
+                .padding(top = 150.dp)
         )
 
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp),
+                .padding(bottom = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!errorMessage.isNullOrBlank()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = FigmaDangerRed.copy(alpha = 0.18f)),
                     shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.width(268.dp).padding(bottom = 12.dp)
+                    modifier = Modifier.width(280.dp).padding(bottom = 12.dp)
                 ) {
                     Text(
                         text = errorMessage,
@@ -70,83 +72,78 @@ fun WelcomeScreen(
                 }
             }
 
-            Box(
-                modifier = Modifier
-                    .width(268.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(58.dp))
-                    .background(FigmaTealPrimary)
-                    .clickable(enabled = !isLoading) { onLoginClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Entrar na minha conta",
-                    color = FigmaTextWhite,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Box(
-                modifier = Modifier
-                    .width(268.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(58.dp))
-                    .background(FigmaSecondaryButtonBg)
-                    .clickable(enabled = !isLoading) { onRegisterClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Fazer meu cadastro",
-                    color = FigmaTextWhite,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-
-            Spacer(Modifier.height(14.dp))
-
             Row(
                 modifier = Modifier
-                    .width(268.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(58.dp))
-                    .background(FigmaSheetBg)
-                    .border(1.dp, FigmaTealPrimary.copy(alpha = 0.65f), RoundedCornerShape(58.dp))
+                    .width(280.dp)
+                    .height(52.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(FigmaTealPrimary)
                     .clickable(enabled = !isLoading) { showQuickLoginDialog = true },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        color = FigmaTealPrimary,
+                        color = Color.White,
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Conectando...",
-                        color = FigmaTealPrimary,
-                        fontSize = 13.sp,
+                        color = Color.White,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                 } else {
                     Icon(
                         imageVector = Icons.Default.Bolt,
                         contentDescription = null,
-                        tint = FigmaTealPrimary,
-                        modifier = Modifier.size(18.dp)
+                        tint = Color.White,
+                        modifier = Modifier.size(19.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Entrar Rápido (Nome e Veículo)",
-                        color = FigmaTealPrimary,
-                        fontSize = 12.sp,
+                        text = "Começar Rápido (Nome e Veículo)",
+                        color = Color.White,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Box(
+                modifier = Modifier
+                    .width(280.dp)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(FigmaSheetBg)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .clickable(enabled = !isLoading) { onLoginClick() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Entrar com E-mail",
+                    color = FigmaTextWhite,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
+
+            TextButton(
+                onClick = onRegisterClick,
+                enabled = !isLoading
+            ) {
+                Text(
+                    text = "Criar conta com e-mail",
+                    color = FigmaTealPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -310,6 +307,7 @@ fun LoginScreen(
             .background(FigmaDarkBg)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 36.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -614,6 +612,7 @@ fun RegisterScreen(
             .background(FigmaDarkBg)
             .statusBarsPadding()
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 36.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally

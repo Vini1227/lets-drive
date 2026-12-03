@@ -229,8 +229,8 @@ fun InteractiveRoadMapCanvas(
 
     val infiniteTransition = rememberInfiniteTransition()
     val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 16f,
-        targetValue = 30f,
+        initialValue = 10f,
+        targetValue = 16f,
         animationSpec = infiniteRepeatable(
             animation = tween(1600, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
@@ -321,54 +321,11 @@ fun InteractiveRoadMapCanvas(
                 density = density
             )
 
-            // 1. Grade cartográfica ancorada em coordenadas geográficas reais
-            val gridStepDeg = when {
-                mapZoom >= 14.5f -> 0.005
-                mapZoom >= 12.5f -> 0.02
-                mapZoom >= 10.5f -> 0.05
-                else -> 0.10
-            }
             val worldScale = 256.0 * density.toDouble() * 2.0.pow(mapZoom.toDouble())
             val centerWorldX = lonToMercatorX(cameraLon) * worldScale
             val centerWorldY = latToMercatorY(cameraLat) * worldScale
-            val minLon = mercatorXToLon((centerWorldX - w * 0.6) / worldScale)
-            val maxLon = mercatorXToLon((centerWorldX + w * 0.6) / worldScale)
-            val maxLat = mercatorYToLat((centerWorldY - h * 0.6) / worldScale)
-            val minLat = mercatorYToLat((centerWorldY + h * 0.7) / worldScale)
 
-            val startLatTick = floor(minLat / gridStepDeg) * gridStepDeg
-            var latTick = startLatTick
-            var safetyCount = 0
-            while (latTick <= maxLat && safetyCount < 80) {
-                val pStart = toScreen(LatLng(latTick, minLon))
-                val pEnd = toScreen(LatLng(latTick, maxLon))
-                drawLine(
-                    color = Color(0xFF1E3A5F).copy(alpha = 0.24f),
-                    start = pStart,
-                    end = pEnd,
-                    strokeWidth = 1.2f
-                )
-                latTick += gridStepDeg
-                safetyCount++
-            }
-
-            val startLonTick = floor(minLon / gridStepDeg) * gridStepDeg
-            var lonTick = startLonTick
-            safetyCount = 0
-            while (lonTick <= maxLon && safetyCount < 80) {
-                val pStart = toScreen(LatLng(maxLat, lonTick))
-                val pEnd = toScreen(LatLng(minLat, lonTick))
-                drawLine(
-                    color = Color(0xFF1E3A5F).copy(alpha = 0.24f),
-                    start = pStart,
-                    end = pEnd,
-                    strokeWidth = 1.2f
-                )
-                lonTick += gridStepDeg
-                safetyCount++
-            }
-
-            // 2. Tiles cartográficos reais (CARTO Dark Matter / Voyager + OpenStreetMap) com fallback em grade
+            // 1. Tiles cartográficos reais (CARTO Dark Matter / Voyager + OpenStreetMap)
             val bounds = tileBounds
             var hasAnyRealTile = false
             if (tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
@@ -412,13 +369,56 @@ fun InteractiveRoadMapCanvas(
                     }
 
                     if (hasAnyRealTile && mapStyle == MapBaseStyle.VOYAGER) {
-                        drawRect(color = Color(0xFF040D1A).copy(alpha = 0.22f))
+                        drawRect(color = Color(0xFF040D1A).copy(alpha = 0.20f))
                     }
                 }
             }
 
-            // Fallback offline regional em grade/linha costeira quando sem tiles ou em modo Grade Offline
+            // 2. Fallback em grade/linha costeira APENAS quando sem tiles carregados ou no modo Grade Offline
             if (!hasAnyRealTile || mapStyle == MapBaseStyle.GRID_ONLY) {
+                val gridStepDeg = when {
+                    mapZoom >= 14.5f -> 0.005
+                    mapZoom >= 12.5f -> 0.02
+                    mapZoom >= 10.5f -> 0.05
+                    else -> 0.10
+                }
+                val minLon = mercatorXToLon((centerWorldX - w * 0.6) / worldScale)
+                val maxLon = mercatorXToLon((centerWorldX + w * 0.6) / worldScale)
+                val maxLat = mercatorYToLat((centerWorldY - h * 0.6) / worldScale)
+                val minLat = mercatorYToLat((centerWorldY + h * 0.7) / worldScale)
+
+                val startLatTick = floor(minLat / gridStepDeg) * gridStepDeg
+                var latTick = startLatTick
+                var safetyCount = 0
+                while (latTick <= maxLat && safetyCount < 80) {
+                    val pStart = toScreen(LatLng(latTick, minLon))
+                    val pEnd = toScreen(LatLng(latTick, maxLon))
+                    drawLine(
+                        color = Color(0xFF1E3A5F).copy(alpha = 0.22f),
+                        start = pStart,
+                        end = pEnd,
+                        strokeWidth = 1.2f
+                    )
+                    latTick += gridStepDeg
+                    safetyCount++
+                }
+
+                val startLonTick = floor(minLon / gridStepDeg) * gridStepDeg
+                var lonTick = startLonTick
+                safetyCount = 0
+                while (lonTick <= maxLon && safetyCount < 80) {
+                    val pStart = toScreen(LatLng(maxLat, lonTick))
+                    val pEnd = toScreen(LatLng(minLat, lonTick))
+                    drawLine(
+                        color = Color(0xFF1E3A5F).copy(alpha = 0.22f),
+                        start = pStart,
+                        end = pEnd,
+                        strokeWidth = 1.2f
+                    )
+                    lonTick += gridStepDeg
+                    safetyCount++
+                }
+
                 if (cameraLat in -10.8..-8.0 && cameraLon in -36.8..-34.5) {
                     val oceanPath = Path().apply {
                         val firstOcean = toScreen(coastlineCoords.first())
@@ -449,7 +449,6 @@ fun InteractiveRoadMapCanvas(
                     )
                 }
 
-                // 3. Eixos rodoviários secundários ancorados geograficamente
                 regionalArterialCorridors.forEach { road ->
                     val roadPath = Path().apply {
                         val p0 = toScreen(road.first())
@@ -472,17 +471,17 @@ fun InteractiveRoadMapCanvas(
             val mpp = metersPerPixelAtLat(leaderLocation.latitude, mapZoom, density)
             val radiusPx = ((maxSeparationDistanceKm * 1000.0) / mpp).toFloat().coerceIn(24f, w * 4f)
             drawCircle(
-                color = FigmaTealPrimary.copy(alpha = 0.08f),
+                color = FigmaTealPrimary.copy(alpha = 0.04f),
                 radius = radiusPx,
                 center = leaderScreen
             )
             drawCircle(
-                color = FigmaTealPrimary.copy(alpha = 0.45f),
+                color = FigmaTealPrimary.copy(alpha = 0.26f),
                 radius = radiusPx,
                 center = leaderScreen,
                 style = Stroke(
-                    width = 2.5f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    width = 1.8f,
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 9f), 0f)
                 )
             )
 
@@ -497,18 +496,18 @@ fun InteractiveRoadMapCanvas(
             }
             drawPath(
                 path = routePath,
-                color = FigmaNeonCyan.copy(alpha = 0.24f),
+                color = FigmaNeonCyan.copy(alpha = 0.16f),
                 style = Stroke(width = glowPulse, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = routePath,
-                color = FigmaNeonCyan.copy(alpha = 0.50f),
-                style = Stroke(width = 13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = FigmaNeonCyan.copy(alpha = 0.34f),
+                style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = routePath,
                 color = FigmaNeonCyan,
-                style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
 
             // Ponto discreto de Origem na rota
@@ -822,20 +821,20 @@ fun InteractiveRoadMapCanvas(
         // Atribuição discreta de dados cartográficos e camada ativa
         Box(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 12.dp, bottom = 16.dp)
+                .align(Alignment.BottomStart)
+                .navigationBarsPadding()
+                .padding(start = 12.dp, bottom = 166.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .background(FigmaDarkBg.copy(alpha = 0.78f))
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
+                .background(FigmaDarkBg.copy(alpha = 0.72f))
                 .padding(horizontal = 8.dp, vertical = 3.dp)
         ) {
             Text(
                 text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
-                    "Modo Grade Offline"
+                    "Grade Offline"
                 } else {
-                    "© OpenStreetMap contributors • © CARTO"
+                    "© OpenStreetMap • CARTO"
                 },
-                color = Color.White.copy(alpha = 0.72f),
+                color = Color.White.copy(alpha = 0.70f),
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Medium
             )
@@ -845,10 +844,10 @@ fun InteractiveRoadMapCanvas(
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .padding(end = 14.dp, bottom = 110.dp)
+                .padding(end = 12.dp, bottom = 72.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(FigmaDarkBg.copy(alpha = 0.90f))
-                .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(14.dp)),
+                .background(FigmaDarkBg.copy(alpha = 0.88f))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             MapControlIconButton(

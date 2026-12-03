@@ -1,5 +1,6 @@
 package com.letsdrive.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -178,5 +179,13 @@ actual fun MainNavigationShell(
             }
         }
     }
+}
+
+@Composable
+actual fun BindPlatformBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit
+) {
+    BackHandler(enabled = enabled, onBack = onBack)
 }
 

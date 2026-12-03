@@ -19,3 +19,9 @@ expect fun MainNavigationShell(
     modifier: Modifier = Modifier,
     screenContent: @Composable (AppScreen) -> Unit
 )
+
+@Composable
+expect fun BindPlatformBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit
+)

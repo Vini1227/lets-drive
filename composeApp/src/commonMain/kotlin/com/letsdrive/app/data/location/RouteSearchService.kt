@@ -136,9 +136,104 @@ class RouteSearchService {
     )
 
     /**
-     * Busca sugestões de lugares combinando catálogo instantâneo + API Nominatim OpenStreetMap.
+     * Registra um endereço escolhido pelo usuário com sua coordenada exata para cálculo instantâneo da rota.
      */
-    suspend fun searchPlaces(query: String): List<PlaceSuggestion> {
+    fun registerKnownPlace(address: String, coords: LatLng) {
+        val clean = address.trim()
+        if (clean.isBlank()) return
+        cachePlace(clean, coords)
+        val shortName = clean.substringBefore(",").trim()
+        if (shortName.length >= 3) {
+            cachePlace(shortName, coords)
+        }
+    }
+
+    private suspend fun searchViaPhoton(
+        query: String,
+        limit: Int,
+        proximity: LatLng? = null
+    ): List<PlaceSuggestion> {
+        return runCatching {
+            val responseText = httpClient.get("https://photon.komoot.io/api/") {
+                parameter("q", query)
+                parameter("limit", limit.toString())
+                if (proximity != null) {
+                    parameter("lat", proximity.latitude.toString())
+                    parameter("lon", proximity.longitude.toString())
+                }
+            }.bodyAsText()
+
+            val features = json.parseToJsonElement(responseText).jsonObject["features"]?.jsonArray
+                ?: return@runCatching emptyList()
+
+            val parsed = features.mapNotNull { feat ->
+                val obj = feat.jsonObject
+                val props = obj["properties"]?.jsonObject ?: return@mapNotNull null
+                val coordsArr = obj["geometry"]?.jsonObject?.get("coordinates")?.jsonArray
+                val lon = coordsArr?.getOrNull(0)?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                val lat = coordsArr.getOrNull(1)?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+
+                val name = props["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val street = props["street"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val houseNumber = props["housenumber"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val district = props["district"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    ?: props["locality"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val city = props["city"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    ?: props["county"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val state = props["state"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val country = props["country"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val countryCode = props["countrycode"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()
+
+                val title = when {
+                    name != null -> name
+                    street != null && houseNumber != null -> "$street, $houseNumber"
+                    street != null -> street
+                    district != null -> district
+                    city != null -> city
+                    else -> return@mapNotNull null
+                }
+
+                val subtitleParts = buildList {
+                    if (street != null && street != title && !title.contains(street, ignoreCase = true)) {
+                        add(if (houseNumber != null) "$street, $houseNumber" else street)
+                    }
+                    if (district != null && district != title) add(district)
+                    if (city != null && city != title) add(city)
+                    if (state != null && state != title) add(state)
+                }.distinct()
+
+                val subtitle = subtitleParts.joinToString(" • ").ifBlank { country ?: "Brasil" }
+                val fullAddress = if (city != null && !title.contains(city, ignoreCase = true)) {
+                    "$title, $city"
+                } else {
+                    title
+                }
+                val coords = LatLng(lat, lon)
+                cachePlace(title, coords)
+                cachePlace(fullAddress, coords)
+                Triple(
+                    countryCode == "BR",
+                    PlaceSuggestion(
+                        title = title,
+                        subtitle = subtitle,
+                        fullAddress = fullAddress,
+                        coordinates = coords
+                    ),
+                    coords
+                )
+            }
+
+            val brazilOnly = parsed.filter { it.first }.map { it.second }
+            if (brazilOnly.isNotEmpty()) brazilOnly else parsed.map { it.second }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Photon searchPlaces falhou para '$query'", it)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Busca sugestões de lugares combinando catálogo instantâneo + Photon (rápido) + fallback Nominatim.
+     */
+    suspend fun searchPlaces(query: String, proximity: LatLng? = null): List<PlaceSuggestion> {
         val clean = query.trim()
         val localMatches = if (clean.isEmpty()) {
             presetPlaces.take(4)
@@ -149,50 +244,80 @@ class RouteSearchService {
             }
         }
 
-        if (clean.length < 3) {
-            return localMatches.ifEmpty { presetPlaces.take(4) }
+        if (clean.length < 2) {
+            return if (clean.isEmpty()) presetPlaces.take(4) else localMatches
         }
 
-        val cacheKey = clean.lowercase()
+        val cacheKey = "${clean.lowercase()}|${proximity?.let { "${(it.latitude * 100).roundToInt()},${(it.longitude * 100).roundToInt()}" } ?: "any"}"
         searchCache[cacheKey]?.let { cached ->
-            return (localMatches + cached).distinctBy { it.title }.take(5)
+            return (localMatches + cached).distinctBy { it.fullAddress.lowercase() }.take(6)
         }
 
-        val remoteMatches = runCatching {
-            val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
-                parameter("q", "$clean, Brasil")
-                parameter("format", "json")
-                parameter("limit", "4")
-            }
+        val photonMatches = searchViaPhoton(query = clean, limit = 6, proximity = proximity)
+        val remoteMatches = if (photonMatches.isNotEmpty() || clean.length < 3) {
+            photonMatches
+        } else {
+            runCatching {
+                val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
+                    parameter("q", clean)
+                    parameter("countrycodes", "br")
+                    parameter("addressdetails", "1")
+                    parameter("format", "json")
+                    parameter("limit", "5")
+                }
 
-            val array = json.parseToJsonElement(responseText).jsonArray
-            array.mapNotNull { elem ->
-                val obj = elem.jsonObject
-                val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
-                val lon = obj["lon"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
-                val parts = displayName.split(",").map { it.trim() }
-                val title = parts.take(2).joinToString(", ")
-                val subtitle = parts.drop(2).take(2).joinToString(", ").ifBlank { "Brasil" }
-                val coords = LatLng(lat, lon)
-                cachePlace(title, coords)
-                cachePlace(displayName, coords)
-                PlaceSuggestion(
-                    title = title,
-                    subtitle = subtitle,
-                    fullAddress = title,
-                    coordinates = coords
-                )
-            }
-        }.onFailure {
-            AppLogger.warn("RouteSearchService", "Nominatim searchPlaces falhou para '$clean'", it)
-        }.getOrDefault(emptyList())
+                val array = json.parseToJsonElement(responseText).jsonArray
+                array.mapNotNull { elem ->
+                    val obj = elem.jsonObject
+                    val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                    val lon = obj["lon"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                    val addr = obj["address"]?.jsonObject
+                    val road = addr?.get("road")?.jsonPrimitive?.contentOrNull
+                        ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
+                        ?: addr?.get("suburb")?.jsonPrimitive?.contentOrNull
+                    val suburb = addr?.get("suburb")?.jsonPrimitive?.contentOrNull
+                        ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
+                    val city = addr?.get("city")?.jsonPrimitive?.contentOrNull
+                        ?: addr?.get("town")?.jsonPrimitive?.contentOrNull
+                        ?: addr?.get("municipality")?.jsonPrimitive?.contentOrNull
+                    val state = addr?.get("state")?.jsonPrimitive?.contentOrNull
+
+                    val parts = displayName.split(",").map { it.trim() }
+                    val title = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: road ?: return@mapNotNull null
+                    val subtitle = listOfNotNull(
+                        suburb?.takeIf { it != title },
+                        city?.takeIf { it != title },
+                        state
+                    ).distinct().joinToString(" • ").ifBlank {
+                        parts.drop(1).take(3).joinToString(" • ").ifBlank { "Brasil" }
+                    }
+                    val fullAddress = if (city != null && !title.contains(city, ignoreCase = true)) {
+                        "$title, $city"
+                    } else {
+                        parts.take(2).joinToString(", ")
+                    }
+                    val coords = LatLng(lat, lon)
+                    cachePlace(title, coords)
+                    cachePlace(fullAddress, coords)
+                    cachePlace(displayName, coords)
+                    PlaceSuggestion(
+                        title = title,
+                        subtitle = subtitle,
+                        fullAddress = fullAddress,
+                        coordinates = coords
+                    )
+                }
+            }.onFailure {
+                AppLogger.warn("RouteSearchService", "Nominatim searchPlaces falhou para '$clean'", it)
+            }.getOrDefault(emptyList())
+        }
 
         if (remoteMatches.isNotEmpty()) {
             searchCache[cacheKey] = remoteMatches
         }
 
-        return (localMatches + remoteMatches).distinctBy { it.title }.take(5)
+        return (localMatches + remoteMatches).distinctBy { it.fullAddress.lowercase() }.take(6)
     }
 
     private fun cachePlace(address: String, coords: LatLng) {
@@ -203,8 +328,8 @@ class RouteSearchService {
     }
 
     /**
-     * Resolve coordenadas de forma assíncrona consultando o catálogo local, cache Nominatim
-     * e, quando necessário, a API pública de geocodificação OpenStreetMap Nominatim.
+     * Resolve coordenadas de forma assíncrona consultando o catálogo local, cache, Photon
+     * e, como fallback, a API Nominatim OpenStreetMap.
      */
     suspend fun resolveCoordinatesAsync(address: String, default: LatLng): LatLng {
         val clean = address.trim()
@@ -212,10 +337,19 @@ class RouteSearchService {
 
         resolveFromLocalOrCache(clean)?.let { return it }
 
+        if (clean.length >= 2) {
+            val photonMatch = searchViaPhoton(query = clean, limit = 1, proximity = default).firstOrNull()
+            if (photonMatch != null) {
+                cachePlace(clean, photonMatch.coordinates)
+                return photonMatch.coordinates
+            }
+        }
+
         if (clean.length >= 3) {
             val remote = runCatching {
                 val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
-                    parameter("q", "$clean, Brasil")
+                    parameter("q", clean)
+                    parameter("countrycodes", "br")
                     parameter("format", "json")
                     parameter("limit", "1")
                 }

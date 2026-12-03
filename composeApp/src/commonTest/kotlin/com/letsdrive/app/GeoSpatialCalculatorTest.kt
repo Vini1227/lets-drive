@@ -1,6 +1,7 @@
 package com.letsdrive.app
 
 import com.letsdrive.app.data.location.GeoSpatialCalculator
+import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.model.LatLng
 import kotlin.math.abs
 import kotlin.test.Test
@@ -95,6 +96,20 @@ class GeoSpatialCalculatorTest {
             distMeetingToDest < distLeaderToDest,
             "Ponto de reencontro ($distMeetingToDest km do destino) deve ficar à frente do líder ($distLeaderToDest km)"
         )
+    }
+
+    @Test
+    fun registerKnownPlacePopulatesCacheAndShortNameForInstantResolution() {
+        val service = RouteSearchService()
+        val targetCoords = LatLng(-8.1234, -34.9123)
+        service.registerKnownPlace("Shopping Recife, Recife", targetCoords)
+
+        val resolvedFull = service.resolveCoordinates("Shopping Recife, Recife", LatLng(0.0, 0.0))
+        val resolvedShort = service.resolveCoordinates("Shopping Recife", LatLng(0.0, 0.0))
+
+        assertEquals(targetCoords, resolvedFull)
+        assertEquals(targetCoords, resolvedShort)
+        assertTrue(service.isAddressCachedOrPreset("Shopping Recife"))
     }
 }
 

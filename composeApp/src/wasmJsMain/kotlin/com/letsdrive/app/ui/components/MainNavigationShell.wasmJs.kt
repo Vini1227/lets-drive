@@ -478,11 +478,7 @@ actual fun MainNavigationShell(
 
                             val chosenTab = IosLiquidTabs[finalTabIndex]
                             if (chosenTab.isPlusAction) {
-                                if (latestCommittedIdx != 2) {
-                                    latestOnSelect(AppScreen.JOIN_CODE)
-                                } else {
-                                    latestOnPlus()
-                                }
+                                latestOnPlus()
                             } else {
                                 latestOnSelect(chosenTab.screen)
                             }
@@ -492,3 +488,9 @@ actual fun MainNavigationShell(
         }
     }
 }
+
+@Composable
+actual fun BindPlatformBackHandler(
+    enabled: Boolean,
+    onBack: () -> Unit
+) = Unit
