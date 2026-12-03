@@ -44,6 +44,7 @@ import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.Trip
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.components.FigmaTopProfileBar
+import com.letsdrive.app.ui.components.InteractiveRoadMapCanvas
 import com.letsdrive.app.ui.theme.*
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -585,14 +586,8 @@ fun JoinCodeScreen(
                             onJoinTrip(detected, selectedRole)
                         },
                         onFallbackNeeded = {
-                            val clip = QrCodeEncoder.extractInviteCode(clipboardManager.getText()?.text)
-                            if (clip != null) {
-                                tripCode = clip
-                                scanFeedback = "Código $clip detectado da área de transferência!"
-                            } else {
-                                pastedInviteInput = clipboardManager.getText()?.text.orEmpty()
-                                showInviteHelperDialog = true
-                            }
+                            pastedInviteInput = clipboardManager.getText()?.text.orEmpty()
+                            showInviteHelperDialog = true
                         }
                     )
                 },
@@ -718,20 +713,20 @@ fun ConfirmRouteScreen(
     onBack: () -> Unit,
     onNavigateMenu: (AppScreen) -> Unit
 ) {
-    var tripName by remember { mutableStateOf(initialTripName) }
-    var showTripNameField by remember { mutableStateOf(initialTripName.isNotBlank()) }
-    var origin by remember { mutableStateOf(initialOrigin) }
-    var destination by remember { mutableStateOf(initialDestination) }
-    var extraStop by remember { mutableStateOf(initialExtraStop.orEmpty()) }
-    var showExtraStop by remember { mutableStateOf(!initialExtraStop.isNullOrBlank()) }
-    var activeSearchTarget by remember { mutableStateOf<String?>(if (initialDestination.isBlank()) "dest" else null) }
+    var tripName by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(initialTripName) }
+    var showTripNameField by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(initialTripName.isNotBlank()) }
+    var origin by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(initialOrigin) }
+    var destination by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(initialDestination) }
+    var extraStop by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(initialExtraStop.orEmpty()) }
+    var showExtraStop by remember(initialTripName, initialOrigin, initialDestination, initialExtraStop) { mutableStateOf(!initialExtraStop.isNullOrBlank()) }
+    var activeSearchTarget by remember(initialDestination) { mutableStateOf<String?>(if (initialDestination.isBlank()) "dest" else null) }
     var showSuggestionsList by remember { mutableStateOf(false) }
     var isSearchingPlaces by remember { mutableStateOf(false) }
     var isResolvingGpsOrigin by remember { mutableStateOf(false) }
 
-    var selectedOriginCoords by remember { mutableStateOf<LatLng?>(null) }
-    var selectedDestCoords by remember { mutableStateOf<LatLng?>(null) }
-    var selectedStopCoords by remember { mutableStateOf<LatLng?>(null) }
+    var selectedOriginCoords by remember(initialOrigin) { mutableStateOf<LatLng?>(null) }
+    var selectedDestCoords by remember(initialDestination) { mutableStateOf<LatLng?>(null) }
+    var selectedStopCoords by remember(initialExtraStop) { mutableStateOf<LatLng?>(null) }
 
     var maxDistanceKm by remember { mutableStateOf(initialMaxDistanceKm.toFloat()) }
     var selectedRole by remember { mutableStateOf(initialRole) }
@@ -793,7 +788,8 @@ fun ConfirmRouteScreen(
         routeMetrics = routeSearchService.calculateRoute(
             originText = origin,
             destinationText = destination,
-            extraStopText = stopOrNull
+            extraStopText = stopOrNull,
+            fallbackOriginCoords = currentUserLocation
         )
     }
 
@@ -1149,6 +1145,35 @@ fun ConfirmRouteScreen(
                     color = FigmaNeonCyan,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .height(175.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+            ) {
+                InteractiveRoadMapCanvas(
+                    participants = emptyList(),
+                    isSimulatingSeparation = false,
+                    focusedParticipantId = null,
+                    selectedMeetingPointName = null,
+                    destinationName = destination.substringBefore(",").trim().ifBlank { "Destino" },
+                    originCoordinates = metrics.originCoordinates,
+                    destinationCoordinates = metrics.destinationCoordinates,
+                    intermediateStopName = metrics.intermediateStopAddress,
+                    intermediateStopCoordinates = metrics.intermediateStopCoordinates,
+                    routeGeometry = metrics.routeGeometry,
+                    maxSeparationDistanceKm = ((maxDistanceKm * 10).roundToInt() / 10.0),
+                    interactiveGestures = false,
+                    showMapControls = false,
+                    onSelectParticipant = {},
+                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

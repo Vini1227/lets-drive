@@ -29,17 +29,23 @@ import kotlin.math.roundToInt
 
 /**
  * Tela 8: Frame 30:82 do Figma ("Viagens Recentes" com cards de Viagem Concluída e Viagem Cancelada)
- * Sem álbum de fotos, focado 100% em histórico de rotas e compartilhamento (Sugestão do Professor).
+ * Sem álbum de fotos, focado 100% em histórico de rotas e compartilhamento.
  */
 @Composable
 fun HistoryScreen(
     userHandle: String,
     userVehicle: String,
     recentTrips: List<HistoricalTripItem>,
+    activeTripCode: String = "",
+    isSupabaseConnected: Boolean = false,
+    onOpenActiveMapClick: () -> Unit = {},
     onRepeatTripClick: (HistoricalTripItem) -> Unit,
+    onRejoinTripClick: (HistoricalTripItem) -> Unit = {},
+    onDeleteTripClick: (String) -> Unit = {},
     onRefreshHistory: () -> Unit = {},
     onNavigateMenu: (AppScreen) -> Unit
 ) {
+    var selectedHistoryItem by remember { mutableStateOf<HistoricalTripItem?>(null) }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -185,22 +191,29 @@ fun HistoryScreen(
                                 .padding(end = 6.dp, bottom = 4.dp)
                         )
 
-                        val isActiveTrip = item.status == "ACTIVE"
-                        val isCompletedTrip = item.status == "COMPLETED"
+                        val isCurrentActiveTrip = item.inviteCode.isNotBlank() &&
+                            item.inviteCode.equals(activeTripCode, ignoreCase = true)
+                        val isRejoinableRemote = !isCurrentActiveTrip &&
+                            item.status == "ACTIVE" &&
+                            isSupabaseConnected &&
+                            item.inviteCode.isNotBlank()
+                        val isActiveTrip = isCurrentActiveTrip || isRejoinableRemote
+                        val isCancelledTrip = item.status == "CANCELLED"
                         val statusLabel = when {
-                            isActiveTrip -> "Em Andamento • Entrar"
-                            isCompletedTrip -> "Viagem Concluída"
-                            else -> "Viagem Cancelada"
+                            isCurrentActiveTrip -> "Em Andamento • Mapa"
+                            isRejoinableRemote -> "Sala Ativa • Entrar"
+                            isCancelledTrip -> "Viagem Cancelada"
+                            else -> "Viagem Concluída"
                         }
                         val statusColor = when {
                             isActiveTrip -> FigmaTealPrimary
-                            isCompletedTrip -> FigmaTextWhite
-                            else -> FigmaDangerRed
+                            isCancelledTrip -> FigmaDangerRed
+                            else -> FigmaTextWhite
                         }
                         val statusIcon = when {
                             isActiveTrip -> Icons.Default.DirectionsCar
-                            isCompletedTrip -> Icons.Default.CheckCircle
-                            else -> Icons.Default.Cancel
+                            isCancelledTrip -> Icons.Default.Cancel
+                            else -> Icons.Default.CheckCircle
                         }
 
                         // Card bg white 16% opacity, rounded 7px
@@ -216,7 +229,7 @@ fun HistoryScreen(
                                         Modifier
                                     }
                                 )
-                                .clickable { onRepeatTripClick(item) }
+                                .clickable { selectedHistoryItem = item }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
@@ -287,6 +300,151 @@ fun HistoryScreen(
                 }
             }
         }
+
+        selectedHistoryItem?.let { item ->
+            val isCurrentActive = item.inviteCode.isNotBlank() &&
+                item.inviteCode.equals(activeTripCode, ignoreCase = true)
+            val isRejoinableRemote = !isCurrentActive &&
+                item.status == "ACTIVE" &&
+                isSupabaseConnected &&
+                item.inviteCode.isNotBlank()
+            val modalTitle = item.tripName.takeIf {
+                it.isNotBlank() && it != "Rota até ${item.destinationAddress}"
+            } ?: item.destinationAddress
+            val modalStatus = when {
+                isCurrentActive -> "Em andamento neste aparelho"
+                isRejoinableRemote -> "Sala ativa no servidor"
+                item.status == "CANCELLED" -> "Viagem cancelada"
+                else -> "Viagem concluída"
+            }
+
+            AlertDialog(
+                onDismissRequest = { selectedHistoryItem = null },
+                containerColor = FigmaSheetBg,
+                title = {
+                    Column {
+                        Text(
+                            text = modalTitle,
+                            color = FigmaTextWhite,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = buildList {
+                                add(modalStatus)
+                                add(item.dateLabel)
+                                if (item.inviteCode.isNotBlank()) add(item.inviteCode)
+                            }.joinToString(" • "),
+                            color = if (isCurrentActive || isRejoinableRemote) FigmaTealPrimary else FigmaTextMuted,
+                            fontSize = 11.sp
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Origem: ${item.originAddress}",
+                                color = FigmaTextLightGray,
+                                fontSize = 12.sp
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.WhereToVote, contentDescription = null, tint = FigmaTealPrimary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Destino: ${item.destinationAddress}",
+                                color = FigmaTextWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = if (isCurrentActive) {
+                                "Esta sala está ativa agora. Você pode voltar ao mapa ao vivo."
+                            } else {
+                                "Repetir esta Rota abre a tela de configuração da rota para você revisar antes de criar uma nova sala."
+                            },
+                            color = FigmaTextMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 15.sp
+                        )
+
+                        Spacer(Modifier.height(4.dp))
+
+                        if (isCurrentActive) {
+                            Button(
+                                onClick = {
+                                    selectedHistoryItem = null
+                                    onOpenActiveMapClick()
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Abrir Mapa Ao Vivo", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (isRejoinableRemote) {
+                            Button(
+                                onClick = {
+                                    selectedHistoryItem = null
+                                    onRejoinTripClick(item)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Reentrar na Sala ${item.inviteCode}", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    selectedHistoryItem = null
+                                    onRepeatTripClick(item)
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, FigmaTealPrimary.copy(alpha = 0.7f)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Repetir como Nova Rota", color = FigmaTealPrimary, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    selectedHistoryItem = null
+                                    onRepeatTripClick(item)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Repetir esta Rota", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    selectedHistoryItem = null
+                                    onDeleteTripClick(item.id)
+                                }
+                            ) {
+                                Text("Excluir do Histórico", color = FigmaDangerRed, fontSize = 12.sp)
+                            }
+                            TextButton(onClick = { selectedHistoryItem = null }) {
+                                Text("Fechar", color = FigmaTextMuted, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                },
+                confirmButton = {}
+            )
+        }
     }
 }
 
@@ -353,7 +511,7 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(22.dp))
 
-                // Card 1: Distância Máxima antes da Notificação (Sugestão do Professor)
+                // Card 1: Distância Máxima antes da Notificação
                 Card(
                     colors = CardDefaults.cardColors(containerColor = FigmaSheetBg),
                     shape = RoundedCornerShape(14.dp),
@@ -549,9 +707,9 @@ fun SettingsScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (isSupabaseConnected)
-                                "Conectado ao Supabase com extensões PostGIS ativas (geography(Point, 4326) e ST_DWithin)."
+                                "Conectado ao Supabase (PostGIS ativo). O Mapa de Ruas, Busca e Rotas já são gratuitos e funcionam sem chave de API."
                             else
-                                "Operando em modo simulado/local. Defina SUPABASE_URL e SUPABASE_ANON_KEY no local.properties ao compilar.",
+                                "Modo Local ativo: o Mapa de Ruas, Busca e Rotas já funcionam gratuitamente sem chave de API. Para sincronizar vários celulares em tempo real, conecte um projeto gratuito do Supabase.",
                             color = FigmaTextMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
@@ -615,9 +773,12 @@ fun SettingsScreen(
                         text = {
                             Column {
                                 Text(
-                                    "Insira a URL e a Anon Key do seu projeto Supabase para ativar consultas geoespaciais em tempo real:",
+                                    "1. Crie um projeto gratuito em supabase.com\n" +
+                                        "2. No SQL Editor do painel, execute o arquivo supabase/schema.sql\n" +
+                                        "3. Em Project Settings → API, copie a Project URL e a Anon Public Key abaixo:",
                                     color = FigmaTextMuted,
-                                    fontSize = 12.sp
+                                    fontSize = 12.sp,
+                                    lineHeight = 17.sp
                                 )
                                 Spacer(Modifier.height(12.dp))
                                 OutlinedTextField(
@@ -783,7 +944,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(18.dp))
 
                 Text(
-                    text = "Modo de Uso Principal (Sugestão do Professor)",
+                    text = "Modo de Uso Principal",
                     color = FigmaTextWhite,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold

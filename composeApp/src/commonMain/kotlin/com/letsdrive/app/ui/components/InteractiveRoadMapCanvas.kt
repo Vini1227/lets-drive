@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.letsdrive.app.data.location.GeoSpatialCalculator
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantRole
@@ -41,8 +42,8 @@ import com.letsdrive.app.ui.theme.*
 import kotlin.math.*
 
 private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
-private const val MIN_MAP_ZOOM = 8.0f
-private const val MAX_MAP_ZOOM = 17.5f
+private const val MIN_MAP_ZOOM = 3.5f
+private const val MAX_MAP_ZOOM = 18.0f
 
 private fun lonToMercatorX(lon: Double): Double = (lon + 180.0) / 360.0
 
@@ -125,6 +126,8 @@ fun InteractiveRoadMapCanvas(
     routeGeometry: List<LatLng> = emptyList(),
     maxSeparationDistanceKm: Double = 2.0,
     meetingPointCoordinates: LatLng? = null,
+    interactiveGestures: Boolean = true,
+    showMapControls: Boolean = true,
     onSelectParticipant: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -135,10 +138,10 @@ fun InteractiveRoadMapCanvas(
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
     var mapZoom by remember { mutableStateOf(12.2f) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
-    var mapStyle by remember { mutableStateOf(MapBaseStyle.DARK_MATTER) }
+    var mapStyle by remember { mutableStateOf(MapBaseStyle.VOYAGER) }
 
     val tileRevision = MapTileLoader.revision
-    val tileZ = mapZoom.roundToInt().coerceIn(8, 17)
+    val tileZ = mapZoom.roundToInt().coerceIn(3, 18)
     val tileBounds = remember(cameraLat, cameraLon, mapZoom, viewportSize, density, tileZ) {
         if (viewportSize.width <= 0 || viewportSize.height <= 0) {
             null
@@ -185,12 +188,20 @@ fun InteractiveRoadMapCanvas(
     val currentMeetingPoint by rememberUpdatedState(meetingPointCoordinates)
 
     fun recenterToFullRoute() {
+        val routeSpanKm = GeoSpatialCalculator.distanceKm(currentOrigin, currentDest).coerceAtLeast(5.0)
+        val maxPeerRadiusKm = maxOf(routeSpanKm * 2.0, 80.0)
         val allPoints = buildList {
             add(currentOrigin)
             add(currentDest)
             currentStop?.let { add(it) }
             addAll(currentGeometry)
-            addAll(currentParticipants.map { it.location })
+            currentParticipants.forEach { p ->
+                val nearOrigin = GeoSpatialCalculator.distanceKm(p.location, currentOrigin) <= maxPeerRadiusKm
+                val nearDest = GeoSpatialCalculator.distanceKm(p.location, currentDest) <= maxPeerRadiusKm
+                if (nearOrigin || nearDest) {
+                    add(p.location)
+                }
+            }
             currentMeetingPoint?.let { add(it) }
         }
         val (lat, lon, z) = computeAutoFitCamera(allPoints, viewportSize, density)
@@ -283,33 +294,44 @@ fun InteractiveRoadMapCanvas(
         )
     }
 
+    val isLightBaseMap = mapStyle == MapBaseStyle.VOYAGER || mapStyle == MapBaseStyle.OSM_STANDARD
+    val canvasBackground = if (isLightBaseMap) Color(0xFFE9E5DF) else Color(0xFF040D1A)
+    var hasAnyRealTile by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color(0xFF040D1A))
+            .background(canvasBackground)
             .onSizeChanged { viewportSize = it }
     ) {
         // Camada base interativa do mapa (Canvas geográfico Web Mercator + gestos de Pan & Pinch Zoom)
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(viewportSize) {
-                    detectTransformGestures { _, pan, gestureZoom, _ ->
-                        val nextZoom = (mapZoom + log2(gestureZoom.coerceIn(0.5f, 2.0f))).coerceIn(
-                            MIN_MAP_ZOOM,
-                            MAX_MAP_ZOOM
-                        )
-                        val worldScale = 256.0 * density.toDouble() * 2.0.pow(nextZoom.toDouble())
-                        val camX = lonToMercatorX(cameraLon) * worldScale - pan.x.toDouble()
-                        val camY = latToMercatorY(cameraLat) * worldScale - pan.y.toDouble()
-                        cameraLon = mercatorXToLon(camX / worldScale)
-                        cameraLat = mercatorYToLat(camY / worldScale)
-                        mapZoom = nextZoom
+                .then(
+                    if (interactiveGestures) {
+                        Modifier.pointerInput(viewportSize) {
+                            detectTransformGestures { _, pan, gestureZoom, _ ->
+                                val nextZoom = (mapZoom + log2(gestureZoom.coerceIn(0.5f, 2.0f))).coerceIn(
+                                    MIN_MAP_ZOOM,
+                                    MAX_MAP_ZOOM
+                                )
+                                val worldScale = 256.0 * density.toDouble() * 2.0.pow(nextZoom.toDouble())
+                                val camX = lonToMercatorX(cameraLon) * worldScale - pan.x.toDouble()
+                                val camY = latToMercatorY(cameraLat) * worldScale - pan.y.toDouble()
+                                cameraLon = mercatorXToLon(camX / worldScale)
+                                cameraLat = mercatorYToLat(camY / worldScale)
+                                mapZoom = nextZoom
+                            }
+                        }
+                    } else {
+                        Modifier
                     }
-                }
+                )
         ) {
             val w = size.width
             val h = size.height
+            val canvasTileRevision = MapTileLoader.revision
 
             fun toScreen(pt: LatLng): Offset = projectToScreen(
                 point = pt,
@@ -325,10 +347,10 @@ fun InteractiveRoadMapCanvas(
             val centerWorldX = lonToMercatorX(cameraLon) * worldScale
             val centerWorldY = latToMercatorY(cameraLat) * worldScale
 
-            // 1. Tiles cartográficos reais (CARTO Dark Matter / Voyager + OpenStreetMap)
+            // 1. Tiles cartográficos reais (CARTO Voyager / OSM / CARTO Dark Matter)
             val bounds = tileBounds
-            var hasAnyRealTile = false
-            if (tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
+            var drawnAnyTile = false
+            if (canvasTileRevision >= 0 && tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
                 val z = bounds[0]
                 val minTx = bounds[1]
                 val maxTx = bounds[2]
@@ -341,7 +363,7 @@ fun InteractiveRoadMapCanvas(
                         for (ty in minTy..maxTy) {
                             val resolved = MapTileLoader.getCachedOrParent(TileCoord(mapStyle, z, tx, ty))
                                 ?: continue
-                            hasAnyRealTile = true
+                            drawnAnyTile = true
                             val leftPx = (w * 0.5 + ((tx.toDouble() / tilesPerAxis) * worldScale - centerWorldX))
                             val rightPx = (w * 0.5 + (((tx + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldX))
                             val topPx = (h * 0.39 + ((ty.toDouble() / tilesPerAxis) * worldScale - centerWorldY))
@@ -367,15 +389,17 @@ fun InteractiveRoadMapCanvas(
                             )
                         }
                     }
-
-                    if (hasAnyRealTile && mapStyle == MapBaseStyle.VOYAGER) {
-                        drawRect(color = Color(0xFF040D1A).copy(alpha = 0.20f))
-                    }
                 }
+            }
+            if (hasAnyRealTile != drawnAnyTile) {
+                hasAnyRealTile = drawnAnyTile
             }
 
             // 2. Fallback em grade/linha costeira APENAS quando sem tiles carregados ou no modo Grade Offline
-            if (!hasAnyRealTile || mapStyle == MapBaseStyle.GRID_ONLY) {
+            if (!drawnAnyTile || mapStyle == MapBaseStyle.GRID_ONLY) {
+                if (isLightBaseMap && mapStyle != MapBaseStyle.GRID_ONLY) {
+                    drawRect(color = Color(0xFF040D1A))
+                }
                 val gridStepDeg = when {
                     mapZoom >= 14.5f -> 0.005
                     mapZoom >= 12.5f -> 0.02
@@ -470,22 +494,23 @@ fun InteractiveRoadMapCanvas(
             val leaderScreen = toScreen(leaderLocation)
             val mpp = metersPerPixelAtLat(leaderLocation.latitude, mapZoom, density)
             val radiusPx = ((maxSeparationDistanceKm * 1000.0) / mpp).toFloat().coerceIn(24f, w * 4f)
+            val radiusCircleColor = if (isLightBaseMap && drawnAnyTile) Color(0xFF0A8F76) else FigmaTealPrimary
             drawCircle(
-                color = FigmaTealPrimary.copy(alpha = 0.04f),
+                color = radiusCircleColor.copy(alpha = if (isLightBaseMap && drawnAnyTile) 0.08f else 0.04f),
                 radius = radiusPx,
                 center = leaderScreen
             )
             drawCircle(
-                color = FigmaTealPrimary.copy(alpha = 0.26f),
+                color = radiusCircleColor.copy(alpha = if (isLightBaseMap && drawnAnyTile) 0.50f else 0.26f),
                 radius = radiusPx,
                 center = leaderScreen,
                 style = Stroke(
-                    width = 1.8f,
+                    width = 2.0f,
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 9f), 0f)
                 )
             )
 
-            // 5. Polilinha da Rota Viária Real (OSRM / GeoJSON) em Neon Ciano #38F0FC
+            // 5. Polilinha da Rota Viária Real (OSRM / GeoJSON) com contorno escuro para contraste no mapa claro e escuro
             val routePath = Path().apply {
                 val firstPt = toScreen(effectiveRoute.first())
                 moveTo(firstPt.x, firstPt.y)
@@ -501,8 +526,8 @@ fun InteractiveRoadMapCanvas(
             )
             drawPath(
                 path = routePath,
-                color = FigmaNeonCyan.copy(alpha = 0.34f),
-                style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = Color(0xFF06152D).copy(alpha = 0.85f),
+                style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = routePath,
@@ -818,79 +843,121 @@ fun InteractiveRoadMapCanvas(
             }
         }
 
-        // Atribuição discreta de dados cartográficos e camada ativa
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 12.dp, bottom = 166.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(FigmaDarkBg.copy(alpha = 0.72f))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-        ) {
-            Text(
-                text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
-                    "Grade Offline"
-                } else {
-                    "© OpenStreetMap • CARTO"
-                },
-                color = Color.White.copy(alpha = 0.70f),
-                fontSize = 9.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-
-        // Controles flutuantes do mapa (Zoom +, Zoom -, Enquadrar Rota, Camadas, Meu GPS)
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp, bottom = 72.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(FigmaDarkBg.copy(alpha = 0.88f))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            MapControlIconButton(
-                icon = Icons.Default.Add,
-                contentDescription = "Aproximar zoom",
-                onClick = { mapZoom = (mapZoom + 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
-            )
-            HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
-            MapControlIconButton(
-                icon = Icons.Default.Remove,
-                contentDescription = "Afastar zoom",
-                onClick = { mapZoom = (mapZoom - 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
-            )
-            HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
-            MapControlIconButton(
-                icon = Icons.Default.CenterFocusStrong,
-                contentDescription = "Enquadrar rota",
-                onClick = { recenterToFullRoute() }
-            )
-            HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
-            MapControlIconButton(
-                icon = Icons.Default.Layers,
-                contentDescription = "Alternar camada do mapa (${mapStyle.label})",
-                tint = if (mapStyle == MapBaseStyle.VOYAGER) FigmaTealPrimary else Color.White,
-                onClick = {
-                    val styles = MapBaseStyle.entries
-                    mapStyle = styles[(mapStyle.ordinal + 1) % styles.size]
-                }
-            )
-            HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
-            MapControlIconButton(
-                icon = Icons.Default.MyLocation,
-                contentDescription = "Minha localização",
-                tint = FigmaNeonCyan,
-                onClick = {
-                    val self = participants.firstOrNull { it.isCurrentUser }
-                    if (self != null) {
-                        cameraLat = self.location.latitude
-                        cameraLon = self.location.longitude
-                        mapZoom = 14.2f
+        if (showMapControls) {
+            // Atribuição discreta de dados cartográficos, camada ativa e aviso/recarga quando offline
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, bottom = 166.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (mapStyle != MapBaseStyle.GRID_ONLY && !hasAnyRealTile) {
+                    if (MapTileLoader.activeDownloads > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(FigmaDarkBg.copy(alpha = 0.84f))
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Carregando mapa...",
+                                color = FigmaNeonCyan,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    } else if (MapTileLoader.failedTileCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF1F1209).copy(alpha = 0.92f))
+                                .border(1.dp, FigmaOrangeLogo.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .clickable { MapTileLoader.retryFailedTiles() }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Mapa offline • Tocar p/ recarregar",
+                                color = FigmaOrangeLogo,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
-            )
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(FigmaDarkBg.copy(alpha = 0.72f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
+                            "Grade Offline"
+                        } else {
+                            "${mapStyle.label} • © OSM / CARTO"
+                        },
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+
+            // Controles flutuantes do mapa (Zoom +, Zoom -, Enquadrar Rota, Camadas, Meu GPS)
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp, bottom = 72.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(FigmaDarkBg.copy(alpha = 0.88f))
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                MapControlIconButton(
+                    icon = Icons.Default.Add,
+                    contentDescription = "Aproximar zoom",
+                    onClick = { mapZoom = (mapZoom + 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                MapControlIconButton(
+                    icon = Icons.Default.Remove,
+                    contentDescription = "Afastar zoom",
+                    onClick = { mapZoom = (mapZoom - 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                MapControlIconButton(
+                    icon = Icons.Default.CenterFocusStrong,
+                    contentDescription = "Enquadrar rota",
+                    onClick = { recenterToFullRoute() }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                MapControlIconButton(
+                    icon = Icons.Default.Layers,
+                    contentDescription = "Alternar camada do mapa (${mapStyle.label})",
+                    tint = if (mapStyle != MapBaseStyle.GRID_ONLY) FigmaTealPrimary else Color.White,
+                    onClick = {
+                        val styles = MapBaseStyle.entries
+                        mapStyle = styles[(mapStyle.ordinal + 1) % styles.size]
+                        MapTileLoader.retryFailedTiles()
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                MapControlIconButton(
+                    icon = Icons.Default.MyLocation,
+                    contentDescription = "Minha localização",
+                    tint = FigmaNeonCyan,
+                    onClick = {
+                        val self = participants.firstOrNull { it.isCurrentUser }
+                        if (self != null) {
+                            cameraLat = self.location.latitude
+                            cameraLon = self.location.longitude
+                            mapZoom = 14.2f
+                        }
+                    }
+                )
+            }
         }
     }
 }

@@ -62,6 +62,13 @@ enum class AppScreen {
     PROFILE
 }
 
+data class RouteDraft(
+    val tripName: String = "",
+    val origin: String = "",
+    val destination: String = "",
+    val extraStop: String? = null
+)
+
 private val DEFAULT_MAP_ANCHOR_ORIGIN = LatLng(-9.6498, -35.7089)
 private val DEFAULT_MAP_ANCHOR_DEST = LatLng(-9.5120, -35.6810)
 
@@ -90,6 +97,7 @@ data class AppUiState(
     val isCurrentUserTripHost: Boolean = true,
     val isSupabaseConnected: Boolean = false,
     val supabaseProjectUrl: String = "",
+    val routeDraft: RouteDraft? = null,
     val currentTrip: Trip = SeparationDetector.buildTripState(
         origin = "",
         destination = "",
@@ -153,6 +161,7 @@ class TripStateHolder(
     private var cachedStopAddress: String? = null
     private var cachedStopCoords: LatLng? = null
     private var cachedCustomTripName: String? = null
+    private var lastReverseGeocodedAddress: String = ""
     private var hasReverseGeocodedInitialGps: Boolean = false
     private var hasHardwareGpsFix: Boolean = false
     private var cachedRouteGeometry: List<LatLng> = emptyList()
@@ -180,7 +189,12 @@ class TripStateHolder(
         if (launchCode != null) {
             joinTripWithCode(launchCode, _uiState.value.userRole)
         } else {
-            val savedActive = storageManager.loadActiveTripSession()
+            val savedActive = if (SupabaseConfig.isConfigured) {
+                storageManager.loadActiveTripSession()
+            } else {
+                storageManager.clearActiveTripSession()
+                null
+            }
             if (savedActive != null && SupabaseConfig.isConfigured) {
                 joinTripWithCode(savedActive.first, savedActive.second, isSilentRestore = true)
             }
@@ -223,7 +237,7 @@ class TripStateHolder(
         if (destinationText.isBlank()) return
         routeRefreshJob?.cancel()
         routeRefreshJob = viewModelScope.launch {
-            val resolvedOrigin = if (originText.isBlank()) {
+            val resolvedOrigin = if (routeSearchService.isCurrentLocationPlaceholder(originText)) {
                 lastKnownUserLocation
             } else {
                 routeSearchService.resolveCoordinatesAsync(originText, default = lastKnownUserLocation)
@@ -264,13 +278,18 @@ class TripStateHolder(
     }
 
     private fun currentEffectiveUserLocation(state: AppUiState = _uiState.value): LatLng {
+        val baseAnchor = when {
+            hasHardwareGpsFix -> lastKnownUserLocation
+            state.currentTrip.inviteCode.isNotBlank() -> cachedOriginCoords
+            else -> lastKnownUserLocation
+        }
         return if (state.isSimulatingSeparation && state.userRole != ParticipantRole.STATIONARY_HOST) {
             SeparationDetector.computeSimulatedDeviationPoint(
-                anchor = lastKnownUserLocation,
+                anchor = baseAnchor,
                 maxDistKm = state.maxSeparationDistanceKm
             )
         } else {
-            lastKnownUserLocation
+            baseAnchor
         }
     }
 
@@ -437,6 +456,28 @@ class TripStateHolder(
         }
     }
 
+    private fun buildIdleTrip(state: AppUiState): Trip {
+        val anchor = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
+        return SeparationDetector.buildTripState(
+            tripId = "trip-local",
+            origin = "",
+            destination = "",
+            inviteCode = "",
+            maxDistKm = state.maxSeparationDistanceKm,
+            isSeparated = false,
+            userDisplayName = "Você (${state.userName})",
+            userVehicleName = state.userVehicle,
+            userRole = state.userRole,
+            userLocation = anchor,
+            userSpeedKmh = if (hasHardwareGpsFix) lastKnownSpeedKmh else 0,
+            isUserSharingLocation = state.isSharingLocation,
+            userLastUpdatedSecondsAgo = computeCurrentUserAgeSeconds(state.userRole),
+            originCoords = anchor,
+            destinationCoords = DEFAULT_MAP_ANCHOR_DEST,
+            confirmedMeetingPointId = null
+        )
+    }
+
     private fun rebuildTripForState(
         state: AppUiState,
         tripName: String? = cachedCustomTripName,
@@ -455,6 +496,15 @@ class TripStateHolder(
         confirmedMeetingPointId: String? = cachedConfirmedMeetingPointId ?: state.confirmedMeetingPointName?.let { "mp1" },
         simOffsetProgress: Double = 0.0
     ): Trip {
+        if (inviteCode.isBlank() && activeRemoteTripId == null && origin.isBlank() && destination.isBlank()) {
+            return buildIdleTrip(
+                state.copy(
+                    maxSeparationDistanceKm = maxDistKm,
+                    userVehicle = userVehicleName,
+                    userRole = userRole
+                )
+            )
+        }
         val resolvedMpName = cachedConfirmedMeetingPointName ?: state.confirmedMeetingPointName
         return SeparationDetector.buildTripState(
             tripId = activeRemoteTripId ?: "trip-local",
@@ -517,6 +567,11 @@ class TripStateHolder(
             activeRemoteTripId = null
             activeRemoteParticipantId = null
             clearRoomSyncCaches()
+            cachedStopAddress = null
+            cachedStopCoords = null
+            cachedRouteGeometry = emptyList()
+            cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
+            cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
             val (decodedOrigin, _) = SeparationDetector.decodeOriginAndOptionalStop(remoteTripDto.originAddress)
             _uiState.update { state ->
                 val finishedTrip = state.currentTrip
@@ -538,14 +593,15 @@ class TripStateHolder(
                 )
                 val updatedHistory = storageManager.upsertHistoryEntry(state.recentTrips, updatedEntry, moveToTop = false)
                 storageManager.persistRecentTrips(updatedHistory)
-                state.copy(
+                val clearedState = state.copy(
                     isSimulatingSeparation = false,
                     confirmedMeetingPointName = null,
                     isCurrentUserTripHost = true,
-                    recentTrips = updatedHistory,
-                    currentTrip = finishedTrip.copy(
-                        status = if (isCompletedRemotely) TripStatus.COMPLETED else TripStatus.CANCELLED
-                    ),
+                    routeDraft = null,
+                    recentTrips = updatedHistory
+                )
+                clearedState.copy(
+                    currentTrip = buildIdleTrip(clearedState),
                     currentScreen = if (isCompletedRemotely) AppScreen.HISTORY else AppScreen.HOME
                 )
             }
@@ -770,6 +826,15 @@ class TripStateHolder(
 
     private fun restorePersistedSession() {
         val restored = storageManager.loadRestoredSessionData()
+        val activeCodeToKeep = if (SupabaseConfig.isConfigured) {
+            storageManager.loadActiveTripSession()?.first
+        } else {
+            null
+        }
+        val sanitizedTrips = storageManager.sanitizeStaleLocalActiveTrips(restored.recentTrips, activeCodeToKeep)
+        if (sanitizedTrips != restored.recentTrips) {
+            storageManager.persistRecentTrips(sanitizedTrips)
+        }
         _uiState.update { state ->
             val currentUserLoc = state.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation
             val updatedTrip = rebuildTripForState(
@@ -789,7 +854,7 @@ class TripStateHolder(
                 userRole = restored.role,
                 areNotificationsEnabled = restored.notificationsEnabled,
                 maxSeparationDistanceKm = restored.maxSeparationKm,
-                recentTrips = restored.recentTrips,
+                recentTrips = sanitizedTrips,
                 currentTrip = updatedTrip
             )
         }
@@ -813,7 +878,11 @@ class TripStateHolder(
                 )
             }
             _uiState.update { state ->
-                val merged = storageManager.mergeHistoryEntries(remoteItems, state.recentTrips)
+                val merged = storageManager.mergeHistoryEntries(
+                    remote = remoteItems,
+                    current = state.recentTrips,
+                    activeTripId = activeRemoteTripId
+                )
                 storageManager.persistRecentTrips(merged)
                 state.copy(recentTrips = merged)
             }
@@ -966,10 +1035,21 @@ class TripStateHolder(
                 }
 
                 val effectiveCoords = if (currentState.isSimulatingSeparation && currentState.userRole != ParticipantRole.STATIONARY_HOST) {
+                    val anchor = if (hasRealHardwareFix || hasHardwareGpsFix) {
+                        lastKnownUserLocation
+                    } else if (currentState.currentTrip.inviteCode.isNotBlank()) {
+                        cachedOriginCoords
+                    } else {
+                        lastKnownUserLocation
+                    }
                     SeparationDetector.computeSimulatedDeviationPoint(
-                        anchor = lastKnownUserLocation,
+                        anchor = anchor,
                         maxDistKm = currentState.maxSeparationDistanceKm
                     )
+                } else if (hasRealHardwareFix && sampleCoords != null) {
+                    sampleCoords
+                } else if (currentState.currentTrip.inviteCode.isNotBlank() && !hasHardwareGpsFix) {
+                    cachedOriginCoords
                 } else {
                     sampleCoords ?: lastKnownUserLocation
                 }
@@ -981,7 +1061,16 @@ class TripStateHolder(
                     0
                 }
 
-                if (currentState.isSharingLocation) {
+                if (currentState.currentTrip.inviteCode.isBlank() && activeRemoteTripId == null) {
+                    _uiState.update { state ->
+                        val updatedIdle = state.copy(
+                            isLocationPermissionGranted = sample.status != GpsSignalStatus.PERMISSION_DENIED,
+                            isHardwareGpsActive = sample.isHardwareGps,
+                            gpsStatus = sample.status
+                        )
+                        updatedIdle.copy(currentTrip = buildIdleTrip(updatedIdle))
+                    }
+                } else if (currentState.isSharingLocation) {
                     val simWave = ((telemetryTick % 10) - 5) * 0.15
                     val updatedTrip = rebuildTripForState(
                         state = currentState,
@@ -1014,10 +1103,17 @@ class TripStateHolder(
                     hasReverseGeocodedInitialGps = true
                     viewModelScope.launch {
                         val gpsOriginAddress = routeSearchService.reverseGeocode(sampleCoords)
-                        cachedOriginCoords = sampleCoords
+                        lastReverseGeocodedAddress = gpsOriginAddress
+                        if (_uiState.value.currentTrip.inviteCode.isBlank() && activeRemoteTripId == null) {
+                            cachedOriginCoords = sampleCoords
+                        }
                         _uiState.update { st ->
-                            if (st.currentTrip.originAddress.isBlank()) {
+                            val draftWithOrigin = st.routeDraft?.let { draft ->
+                                if (draft.origin.isBlank()) draft.copy(origin = gpsOriginAddress) else draft
+                            }
+                            if (st.currentTrip.inviteCode.isNotBlank() && st.currentTrip.originAddress.isBlank()) {
                                 st.copy(
+                                    routeDraft = draftWithOrigin,
                                     currentTrip = rebuildTripForState(
                                         state = st,
                                         origin = gpsOriginAddress,
@@ -1025,13 +1121,18 @@ class TripStateHolder(
                                         userSpeedKmh = sample.speedKmh
                                     )
                                 )
-                            } else st
+                            } else {
+                                st.copy(routeDraft = draftWithOrigin)
+                            }
                         }
-                        val currentDest = _uiState.value.currentTrip.destinationAddress
-                        if (_uiState.value.currentTrip.originAddress == gpsOriginAddress && currentDest.isNotBlank()) {
+                        val currentTripSnap = _uiState.value.currentTrip
+                        if (currentTripSnap.inviteCode.isNotBlank() &&
+                            currentTripSnap.originAddress == gpsOriginAddress &&
+                            currentTripSnap.destinationAddress.isNotBlank()
+                        ) {
                             refreshRouteGeometry(
                                 originText = gpsOriginAddress,
-                                destinationText = currentDest,
+                                destinationText = currentTripSnap.destinationAddress,
                                 extraStopText = cachedStopAddress
                             )
                         }
@@ -1381,6 +1482,8 @@ class TripStateHolder(
         cachedStopAddress = null
         cachedStopCoords = null
         cachedRouteGeometry = emptyList()
+        cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
+        cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
 
         if (SupabaseConfig.isConfigured) {
             viewModelScope.launch {
@@ -1420,6 +1523,7 @@ class TripStateHolder(
                 authInfoMessage = null,
                 isSimulatingSeparation = false,
                 confirmedMeetingPointName = null,
+                routeDraft = null,
                 recentTrips = emptyList(),
                 currentTrip = resetTrip
             )
@@ -1535,40 +1639,101 @@ class TripStateHolder(
         }
 
         val resolvedTripName = customTripName?.trim()?.takeIf { it.isNotBlank() } ?: "Rota até $cleanDest"
-
-        val code = TripRemoteRepository.generateInviteCode()
-        val cleanOrigin = origin.trim().ifBlank { "Minha localização atual" }
         val cleanStop = extraStop?.trim()?.takeIf { it.isNotBlank() }
         val previousPartId = activeRemoteParticipantId
+        val code = TripRemoteRepository.generateInviteCode()
 
-        explicitOriginCoords?.let { routeSearchService.registerKnownPlace(cleanOrigin, it) }
-        explicitDestCoords?.let { routeSearchService.registerKnownPlace(cleanDest, it) }
-        if (cleanStop != null && explicitStopCoords != null) {
-            routeSearchService.registerKnownPlace(cleanStop, explicitStopCoords)
-        }
-
-        val originCoords = explicitOriginCoords
-            ?: routeSearchService.resolveCoordinates(cleanOrigin, default = lastKnownUserLocation)
-        val destCoords = explicitDestCoords
-            ?: routeSearchService.resolveCoordinates(cleanDest, default = cachedDestCoords)
-        val stopCoords = cleanStop?.let {
-            explicitStopCoords ?: routeSearchService.resolveCoordinates(
-                it,
-                default = LatLng(
-                    (originCoords.latitude + destCoords.latitude) / 2.0,
-                    (originCoords.longitude + destCoords.longitude) / 2.0
-                )
+        _uiState.update {
+            it.copy(
+                isRoomOperationLoading = true,
+                roomOperationError = null
             )
         }
 
-        if (SupabaseConfig.isConfigured) {
-            _uiState.update {
-                it.copy(
-                    isRoomOperationLoading = true,
-                    roomOperationError = null
-                )
+        viewModelScope.launch {
+            val searchProximity = if (hasHardwareGpsFix) lastKnownUserLocation else null
+            val resolvedDest = explicitDestCoords
+                ?: routeSearchService.tryResolveCoordinatesAsync(cleanDest, proximity = searchProximity)
+            if (resolvedDest == null) {
+                _uiState.update {
+                    it.copy(
+                        isRoomOperationLoading = false,
+                        roomOperationError = "Não encontramos o endereço de destino \"$cleanDest\". Selecione uma sugestão da lista ou inclua a cidade."
+                    )
+                }
+                return@launch
             }
-            viewModelScope.launch {
+
+            val isOriginPlaceholder = routeSearchService.isCurrentLocationPlaceholder(origin)
+            var resolvedOriginLabel = origin.trim()
+            val resolvedOrigin = when {
+                explicitOriginCoords != null -> {
+                    if (isOriginPlaceholder) {
+                        resolvedOriginLabel = lastReverseGeocodedAddress.ifBlank { "Minha localização atual" }
+                    }
+                    explicitOriginCoords
+                }
+                !isOriginPlaceholder -> {
+                    routeSearchService.tryResolveCoordinatesAsync(resolvedOriginLabel, proximity = resolvedDest)
+                        ?: run {
+                            _uiState.update {
+                                it.copy(
+                                    isRoomOperationLoading = false,
+                                    roomOperationError = "Não encontramos o endereço de origem \"$resolvedOriginLabel\". Escolha uma sugestão ou limpe o campo para usar o GPS."
+                                )
+                            }
+                            return@launch
+                        }
+                }
+                hasHardwareGpsFix -> {
+                    resolvedOriginLabel = lastReverseGeocodedAddress.ifBlank { "Minha localização atual" }
+                    lastKnownUserLocation
+                }
+                GeoSpatialCalculator.distanceKm(DEFAULT_MAP_ANCHOR_ORIGIN, resolvedDest) <= 150.0 -> {
+                    resolvedOriginLabel = "Maceió, AL"
+                    DEFAULT_MAP_ANCHOR_ORIGIN
+                }
+                else -> {
+                    _uiState.update {
+                        it.copy(
+                            isRoomOperationLoading = false,
+                            roomOperationError = "Sem sinal de GPS ativo: informe também o endereço de Origem."
+                        )
+                    }
+                    return@launch
+                }
+            }
+            val cleanOrigin = resolvedOriginLabel.ifBlank { "Minha localização atual" }
+
+            val resolvedStop = if (cleanStop != null) {
+                explicitStopCoords ?: routeSearchService.tryResolveCoordinatesAsync(cleanStop, proximity = resolvedDest)
+                    ?: run {
+                        _uiState.update {
+                            it.copy(
+                                isRoomOperationLoading = false,
+                                roomOperationError = "Não encontramos a parada intermediária \"$cleanStop\". Selecione uma sugestão da lista."
+                            )
+                        }
+                        return@launch
+                    }
+            } else {
+                null
+            }
+
+            routeSearchService.registerKnownPlace(cleanOrigin, resolvedOrigin)
+            routeSearchService.registerKnownPlace(cleanDest, resolvedDest)
+            if (cleanStop != null && resolvedStop != null) {
+                routeSearchService.registerKnownPlace(cleanStop, resolvedStop)
+            }
+
+            val metrics = routeSearchService.calculateRouteByCoordinates(
+                originCoords = resolvedOrigin,
+                destCoords = resolvedDest,
+                stopCoords = resolvedStop,
+                stopAddress = cleanStop
+            )
+
+            if (SupabaseConfig.isConfigured) {
                 val authUser = authRepo.ensureAuthenticatedUser().getOrElse { err ->
                     _uiState.update {
                         it.copy(
@@ -1577,21 +1742,6 @@ class TripStateHolder(
                         )
                     }
                     return@launch
-                }
-
-                val metrics = if (explicitOriginCoords != null && explicitDestCoords != null && (cleanStop == null || explicitStopCoords != null)) {
-                    routeSearchService.calculateRouteByCoordinates(
-                        originCoords = originCoords,
-                        destCoords = destCoords,
-                        stopCoords = stopCoords,
-                        stopAddress = cleanStop
-                    )
-                } else {
-                    routeSearchService.calculateRoute(
-                        originText = cleanOrigin,
-                        destinationText = cleanDest,
-                        extraStopText = cleanStop
-                    )
                 }
 
                 val stateSnapshot = _uiState.value
@@ -1653,8 +1803,10 @@ class TripStateHolder(
                 cachedOriginCoords = metrics.originCoordinates
                 cachedDestCoords = metrics.destinationCoordinates
                 cachedStopAddress = metrics.intermediateStopAddress ?: cleanStop
-                cachedStopCoords = metrics.intermediateStopCoordinates ?: stopCoords
+                cachedStopCoords = metrics.intermediateStopCoordinates ?: resolvedStop
                 cachedRouteGeometry = metrics.routeGeometry
+
+                val effectiveUserLoc = if (hasHardwareGpsFix) lastKnownUserLocation else cachedOriginCoords
 
                 _uiState.update { st ->
                     val confirmedCode = createdTrip.inviteCode
@@ -1669,7 +1821,8 @@ class TripStateHolder(
                         status = "ACTIVE",
                         tripName = resolvedTripName
                     )
-                    val updatedHistory = storageManager.upsertHistoryEntry(st.recentTrips, historyItem, moveToTop = true)
+                    val sanitizedHistory = storageManager.sanitizeStaleLocalActiveTrips(st.recentTrips, confirmedCode)
+                    val updatedHistory = storageManager.upsertHistoryEntry(sanitizedHistory, historyItem, moveToTop = true)
                     storageManager.persistRecentTrips(updatedHistory)
                     st.copy(
                         userRole = role,
@@ -1679,6 +1832,7 @@ class TripStateHolder(
                         isRoomOperationLoading = false,
                         roomOperationError = null,
                         isCurrentUserTripHost = true,
+                        routeDraft = null,
                         recentTrips = updatedHistory,
                         currentTrip = SeparationDetector.buildTripState(
                             tripId = createdTripId,
@@ -1691,7 +1845,7 @@ class TripStateHolder(
                             userDisplayName = "Você (${st.userName})",
                             userVehicleName = st.userVehicle,
                             userRole = role,
-                            userLocation = lastKnownUserLocation,
+                            userLocation = effectiveUserLoc,
                             userSpeedKmh = if (hasHardwareGpsFix) lastKnownSpeedKmh else 0,
                             originCoords = cachedOriginCoords,
                             destinationCoords = cachedDestCoords,
@@ -1727,94 +1881,69 @@ class TripStateHolder(
                     startRoomRealtimeSubscription(createdTripId, joinedId)
                     syncRemoteTripSnapshot(createdTripId, joinedId, currentEffectiveUserLocation(), forceSeparationCheck = true)
                 }
+                return@launch
             }
-            return
-        }
 
-        // Modo demonstração offline
-        stopRoomRealtimeSubscription()
-        activeRemoteTripId = null
-        activeRemoteParticipantId = null
-        clearRoomSyncCaches()
-        cachedCustomTripName = resolvedTripName
-        cachedStopAddress = cleanStop
-        cachedOriginCoords = originCoords
-        cachedDestCoords = destCoords
-        cachedStopCoords = stopCoords
-        cachedRouteGeometry = routeSearchService.buildFallbackRouteGeometry(originCoords, destCoords, stopCoords)
-
-        _uiState.update { state ->
-            val newHistoryEntry = HistoricalTripItem(
-                id = "h-${code.removePrefix("#")}",
-                dateLabel = "Hoje",
-                originAddress = cleanOrigin,
-                destinationAddress = cleanDest,
-                isCompleted = false,
-                inviteCode = code,
-                status = "ACTIVE",
-                tripName = resolvedTripName
-            )
-            val updatedHistory = storageManager.upsertHistoryEntry(state.recentTrips, newHistoryEntry, moveToTop = true)
-            storageManager.persistRecentTrips(updatedHistory)
-            state.copy(
-                userRole = role,
-                maxSeparationDistanceKm = maxDistanceKm,
-                confirmedMeetingPointName = null,
-                isRoomOperationLoading = false,
-                roomOperationError = null,
-                isCurrentUserTripHost = true,
-                recentTrips = updatedHistory,
-                currentTrip = SeparationDetector.buildTripState(
-                    tripName = resolvedTripName,
-                    origin = cleanOrigin,
-                    destination = cleanDest,
-                    inviteCode = code,
-                    maxDistKm = maxDistanceKm,
-                    isSeparated = false,
-                    userDisplayName = "Você (${state.userName})",
-                    userVehicleName = state.userVehicle,
-                    userRole = role,
-                    userLocation = lastKnownUserLocation,
-                    userSpeedKmh = if (hasHardwareGpsFix) lastKnownSpeedKmh else 0,
-                    originCoords = cachedOriginCoords,
-                    destinationCoords = cachedDestCoords,
-                    intermediateStopAddress = cleanStop,
-                    intermediateStopCoords = cachedStopCoords,
-                    routeGeometry = cachedRouteGeometry
-                ),
-                isSimulatingSeparation = false,
-                currentScreen = AppScreen.ROOM_CREATED
-            )
-        }
-
-        viewModelScope.launch {
-            val metrics = routeSearchService.calculateRoute(
-                originText = cleanOrigin,
-                destinationText = cleanDest,
-                extraStopText = cleanStop
-            )
+            // Modo local (sem Supabase)
+            stopRoomRealtimeSubscription()
+            activeRemoteTripId = null
+            activeRemoteParticipantId = null
+            clearRoomSyncCaches()
+            cachedCustomTripName = resolvedTripName
             cachedOriginCoords = metrics.originCoordinates
             cachedDestCoords = metrics.destinationCoordinates
             cachedStopAddress = metrics.intermediateStopAddress ?: cleanStop
-            cachedStopCoords = metrics.intermediateStopCoordinates ?: cachedStopCoords
+            cachedStopCoords = metrics.intermediateStopCoordinates ?: resolvedStop
             cachedRouteGeometry = metrics.routeGeometry
 
+            val effectiveUserLoc = if (hasHardwareGpsFix) lastKnownUserLocation else cachedOriginCoords
+
             _uiState.update { state ->
-                val current = state.currentTrip
-                if (current.inviteCode == code) {
-                    state.copy(
-                        currentTrip = current.copy(
-                            originCoordinates = metrics.originCoordinates,
-                            destinationCoordinates = metrics.destinationCoordinates,
-                            intermediateStopAddress = cachedStopAddress,
-                            intermediateStopCoordinates = cachedStopCoords,
-                            routeGeometry = metrics.routeGeometry
-                        )
-                    )
-                } else {
-                    state
-                }
+                val newHistoryEntry = HistoricalTripItem(
+                    id = "h-${code.removePrefix("#")}",
+                    dateLabel = "Hoje",
+                    originAddress = cleanOrigin,
+                    destinationAddress = cleanDest,
+                    isCompleted = false,
+                    inviteCode = code,
+                    status = "ACTIVE",
+                    tripName = resolvedTripName
+                )
+                val sanitizedHistory = storageManager.sanitizeStaleLocalActiveTrips(state.recentTrips, code)
+                val updatedHistory = storageManager.upsertHistoryEntry(sanitizedHistory, newHistoryEntry, moveToTop = true)
+                storageManager.persistRecentTrips(updatedHistory)
+                state.copy(
+                    userRole = role,
+                    maxSeparationDistanceKm = maxDistanceKm,
+                    confirmedMeetingPointName = null,
+                    isRoomOperationLoading = false,
+                    roomOperationError = null,
+                    isCurrentUserTripHost = true,
+                    routeDraft = null,
+                    recentTrips = updatedHistory,
+                    currentTrip = SeparationDetector.buildTripState(
+                        tripName = resolvedTripName,
+                        origin = cleanOrigin,
+                        destination = cleanDest,
+                        inviteCode = code,
+                        maxDistKm = maxDistanceKm,
+                        isSeparated = false,
+                        userDisplayName = "Você (${state.userName})",
+                        userVehicleName = state.userVehicle,
+                        userRole = role,
+                        userLocation = effectiveUserLoc,
+                        userSpeedKmh = if (hasHardwareGpsFix) lastKnownSpeedKmh else 0,
+                        originCoords = cachedOriginCoords,
+                        destinationCoords = cachedDestCoords,
+                        intermediateStopAddress = cachedStopAddress,
+                        intermediateStopCoords = cachedStopCoords,
+                        routeGeometry = cachedRouteGeometry
+                    ),
+                    isSimulatingSeparation = false,
+                    currentScreen = AppScreen.ROOM_CREATED
+                )
             }
+            scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip)
         }
     }
 
@@ -1942,7 +2071,8 @@ class TripStateHolder(
                         status = foundTrip.status,
                         tripName = foundTrip.name
                     )
-                    val updatedHistory = storageManager.upsertHistoryEntry(st.recentTrips, joinedHistoryItem, moveToTop = true)
+                    val sanitizedHistory = storageManager.sanitizeStaleLocalActiveTrips(st.recentTrips, foundTrip.inviteCode)
+                    val updatedHistory = storageManager.upsertHistoryEntry(sanitizedHistory, joinedHistoryItem, moveToTop = true)
                     storageManager.persistRecentTrips(updatedHistory)
                     st.copy(
                         userRole = role,
@@ -1952,6 +2082,7 @@ class TripStateHolder(
                         roomOperationError = null,
                         isCurrentUserTripHost = (foundTrip.creatorId == authUser.id),
                         maxSeparationDistanceKm = maxKm,
+                        routeDraft = null,
                         recentTrips = updatedHistory,
                         currentTrip = SeparationDetector.buildTripState(
                             tripId = foundTripId,
@@ -2011,39 +2142,28 @@ class TripStateHolder(
             return
         }
 
-        // Modo demonstração offline
-        stopRoomRealtimeSubscription()
-        activeRemoteTripId = null
-        activeRemoteParticipantId = null
-        clearRoomSyncCaches()
-        cachedStopAddress = null
-        cachedStopCoords = null
-
-        _uiState.update { state ->
-            state.copy(
-                userRole = role,
-                confirmedMeetingPointName = null,
-                isSimulatingSeparation = false,
-                isRoomOperationLoading = false,
-                roomOperationError = null,
-                isCurrentUserTripHost = false,
-                currentTrip = SeparationDetector.buildTripState(
-                    origin = state.currentTrip.originAddress,
-                    destination = state.currentTrip.destinationAddress.ifBlank { state.currentTrip.destinationName },
-                    inviteCode = formattedCode,
-                    maxDistKm = state.maxSeparationDistanceKm,
-                    isSeparated = false,
-                    userDisplayName = "Você (${state.userName})",
-                    userVehicleName = state.userVehicle,
+        // Modo local: só permite reabrir a própria viagem ativa neste dispositivo; salas remotas exigem Supabase
+        val currentActiveCode = _uiState.value.currentTrip.inviteCode
+        if (currentActiveCode.isNotBlank() && currentActiveCode.equals(formattedCode, ignoreCase = true)) {
+            _uiState.update { state ->
+                val nextBase = state.copy(
                     userRole = role,
-                    userLocation = lastKnownUserLocation,
-                    userSpeedKmh = if (hasHardwareGpsFix) lastKnownSpeedKmh else 0,
-                    originCoords = cachedOriginCoords,
-                    destinationCoords = cachedDestCoords,
-                    routeGeometry = cachedRouteGeometry
-                ),
-                currentScreen = AppScreen.SHARED_MAP
-            )
+                    isRoomOperationLoading = false,
+                    roomOperationError = null,
+                    routeDraft = null
+                )
+                nextBase.copy(
+                    currentTrip = rebuildTripForState(state = nextBase, userRole = role),
+                    currentScreen = AppScreen.SHARED_MAP
+                )
+            }
+        } else if (!isSilentRestore) {
+            _uiState.update {
+                it.copy(
+                    isRoomOperationLoading = false,
+                    roomOperationError = "Para entrar em uma sala criada em outro aparelho ($formattedCode), conecte o Supabase em Ajustes → Banco Geoespacial (o Modo Local funciona apenas neste dispositivo)."
+                )
+            }
         }
     }
 
@@ -2292,6 +2412,11 @@ class TripStateHolder(
         activeRemoteTripId = null
         activeRemoteParticipantId = null
         clearRoomSyncCaches()
+        cachedStopAddress = null
+        cachedStopCoords = null
+        cachedRouteGeometry = emptyList()
+        cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
+        cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
 
         _uiState.update { state ->
             val targetId = remoteTripId ?: finishedTrip.id
@@ -2324,12 +2449,15 @@ class TripStateHolder(
             } else {
                 state.recentTrips
             }
-            state.copy(
+            val clearedState = state.copy(
                 isSimulatingSeparation = false,
                 confirmedMeetingPointName = null,
                 isCurrentUserTripHost = true,
-                recentTrips = updatedHistory,
-                currentTrip = finishedTrip.copy(status = tripStatus),
+                routeDraft = null,
+                recentTrips = updatedHistory
+            )
+            clearedState.copy(
+                currentTrip = buildIdleTrip(clearedState),
                 currentScreen = targetScreen
             )
         }
@@ -2436,31 +2564,58 @@ class TripStateHolder(
         }
     }
 
-    fun onHistoryTripClicked(item: HistoricalTripItem) {
-        if (item.status == "ACTIVE" && item.inviteCode.isNotBlank()) {
-            joinTripWithCode(item.inviteCode, _uiState.value.userRole)
-            return
+    fun startNewRouteFlow() {
+        _uiState.update { state ->
+            state.copy(
+                roomOperationError = null,
+                routeDraft = RouteDraft(
+                    origin = if (hasHardwareGpsFix) lastReverseGeocodedAddress else ""
+                ),
+                currentScreen = AppScreen.CONFIRM_ROUTE
+            )
         }
+    }
+
+    fun repeatHistoryTrip(item: HistoricalTripItem) {
+        val (cleanOrigin, cleanStop) = SeparationDetector.decodeOriginAndOptionalStop(item.originAddress)
         val draftName = item.tripName.takeIf {
             it.isNotBlank() && it != "Rota até ${item.destinationAddress}"
-        }
-        if (activeRemoteTripId == null) {
-            cachedCustomTripName = draftName
-            _uiState.update { state ->
-                state.copy(
-                    roomOperationError = null,
-                    currentTrip = rebuildTripForState(
-                        state = state,
-                        tripName = draftName,
-                        origin = item.originAddress,
-                        destination = item.destinationAddress,
-                        inviteCode = ""
-                    ),
-                    currentScreen = AppScreen.CONFIRM_ROUTE
-                )
-            }
+        }.orEmpty()
+        val draftOrigin = if (routeSearchService.isCurrentLocationPlaceholder(cleanOrigin)) {
+            if (hasHardwareGpsFix) lastReverseGeocodedAddress else ""
         } else {
-            navigateTo(AppScreen.CONFIRM_ROUTE)
+            cleanOrigin
+        }
+        _uiState.update { state ->
+            state.copy(
+                roomOperationError = null,
+                routeDraft = RouteDraft(
+                    tripName = draftName,
+                    origin = draftOrigin,
+                    destination = item.destinationAddress,
+                    extraStop = cleanStop
+                ),
+                currentScreen = AppScreen.CONFIRM_ROUTE
+            )
+        }
+    }
+
+    fun rejoinHistoryTrip(item: HistoricalTripItem) {
+        if (item.inviteCode.isBlank()) return
+        if (_uiState.value.currentTrip.inviteCode.equals(item.inviteCode, ignoreCase = true)) {
+            navigateTo(AppScreen.SHARED_MAP)
+            return
+        }
+        if (SupabaseConfig.isConfigured && item.status == "ACTIVE") {
+            joinTripWithCode(item.inviteCode, _uiState.value.userRole)
+        }
+    }
+
+    fun deleteHistoryTrip(itemId: String) {
+        _uiState.update { state ->
+            state.copy(
+                recentTrips = storageManager.removeHistoryEntry(state.recentTrips, itemId)
+            )
         }
     }
 

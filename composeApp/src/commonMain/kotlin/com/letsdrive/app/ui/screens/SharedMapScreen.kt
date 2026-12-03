@@ -232,6 +232,7 @@ fun SharedMapScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(FigmaDarkBg.copy(alpha = 0.92f))
                             .border(1.dp, FigmaTealPrimary, RoundedCornerShape(12.dp))
+                            .clickable { showMeetingPointModal = true }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

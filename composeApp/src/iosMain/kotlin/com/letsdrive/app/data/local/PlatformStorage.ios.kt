@@ -6,6 +6,8 @@ actual object PlatformStorage {
     private val defaults: NSUserDefaults
         get() = NSUserDefaults.standardUserDefaults
 
+    actual fun isWebBrowser(): Boolean = false
+
     actual fun getString(key: String, defaultValue: String): String {
         return defaults.stringForKey(key) ?: defaultValue
     }

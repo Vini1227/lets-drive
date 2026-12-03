@@ -183,15 +183,63 @@ class SessionStorageManager {
 
     fun mergeHistoryEntries(
         remote: List<HistoricalTripItem>,
-        current: List<HistoricalTripItem>
+        current: List<HistoricalTripItem>,
+        activeTripId: String? = null
     ): List<HistoricalTripItem> {
-        val remoteIds = remote.map { it.id }.toSet()
-        val remoteCodes = remote.mapNotNull { item -> item.inviteCode.takeIf { it.isNotBlank() } }.toSet()
+        val currentById = current.associateBy { it.id }
+        val currentByCode = current.mapNotNull { item ->
+            item.inviteCode.takeIf { it.isNotBlank() }?.uppercase()?.let { it to item }
+        }.toMap()
+
+        val mergedRemote = remote.map { remoteItem ->
+            val localMatch = currentById[remoteItem.id]
+                ?: remoteItem.inviteCode.takeIf { it.isNotBlank() }?.uppercase()?.let { currentByCode[it] }
+            if (
+                remoteItem.status == "ACTIVE" &&
+                localMatch != null &&
+                localMatch.status != "ACTIVE" &&
+                remoteItem.id != activeTripId
+            ) {
+                remoteItem.copy(
+                    status = localMatch.status,
+                    isCompleted = localMatch.isCompleted
+                )
+            } else {
+                remoteItem
+            }
+        }
+
+        val remoteIds = mergedRemote.map { it.id }.toSet()
+        val remoteCodes = mergedRemote.mapNotNull { item ->
+            item.inviteCode.takeIf { it.isNotBlank() }?.uppercase()
+        }.toSet()
         val remainingLocal = current.filter { local ->
             local.id !in remoteIds &&
-                (local.inviteCode.isBlank() || local.inviteCode !in remoteCodes)
+                (local.inviteCode.isBlank() || local.inviteCode.uppercase() !in remoteCodes)
         }
-        return remote + remainingLocal
+        return mergedRemote + remainingLocal
+    }
+
+    fun sanitizeStaleLocalActiveTrips(
+        trips: List<HistoricalTripItem>,
+        activeInviteCode: String?
+    ): List<HistoricalTripItem> {
+        val cleanActive = activeInviteCode?.trim()?.takeIf { it.isNotBlank() }
+        return trips.map { item ->
+            val isSameActive = cleanActive != null && item.inviteCode.equals(cleanActive, ignoreCase = true)
+            if (item.status == "ACTIVE" && !isSameActive) {
+                item.copy(status = "COMPLETED", isCompleted = true)
+            } else {
+                item
+            }
+        }
+    }
+
+    fun removeHistoryEntry(
+        existing: List<HistoricalTripItem>,
+        itemId: String
+    ): List<HistoricalTripItem> {
+        return existing.filterNot { it.id == itemId }.also { persistRecentTrips(it) }
     }
 
     fun getOrCreateDeviceUserId(): String {

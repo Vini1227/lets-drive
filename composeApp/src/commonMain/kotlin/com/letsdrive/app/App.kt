@@ -43,6 +43,7 @@ fun App() {
                         onRegisterClick = { stateHolder.navigateTo(AppScreen.REGISTER) },
                         isLoading = uiState.isAuthLoading,
                         errorMessage = uiState.authErrorMessage,
+                        onClearError = { stateHolder.clearAuthError() },
                         onQuickGuestLogin = { name, vehicle ->
                             stateHolder.quickGuestLogin(name, vehicle)
                         }
@@ -57,6 +58,7 @@ fun App() {
                         errorMessage = uiState.authErrorMessage,
                         infoMessage = uiState.authInfoMessage,
                         isLoading = uiState.isAuthLoading,
+                        onClearError = { stateHolder.clearAuthError() },
                         onLoginWithEmail = { email, pass ->
                             stateHolder.loginWithEmail(email, pass)
                         },
@@ -78,6 +80,7 @@ fun App() {
                         onBackToLogin = { stateHolder.navigateTo(AppScreen.LOGIN) },
                         errorMessage = uiState.authErrorMessage,
                         isLoading = uiState.isAuthLoading,
+                        onClearError = { stateHolder.clearAuthError() },
                         onRegisterWithEmail = { name, email, vehicle, pass ->
                             stateHolder.registerWithEmail(name, email, vehicle, pass)
                         },
@@ -99,25 +102,22 @@ fun App() {
                         onJoinTrip = { code, role ->
                             stateHolder.joinTripWithCode(code, role)
                         },
-                        onCreateNewRouteClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
+                        onCreateNewRouteClick = { stateHolder.startNewRouteFlow() },
                         onNavigateMenu = { target -> stateHolder.navigateTo(target) }
                     )
                 }
 
                 AppScreen.CONFIRM_ROUTE -> {
+                    val draft = uiState.routeDraft
                     ConfirmRouteScreen(
                         userHandle = uiState.userHandle,
                         userVehicle = uiState.userVehicle,
-                        initialTripName = if (uiState.currentTrip.inviteCode.isNotBlank()) {
-                            uiState.currentTrip.name
-                        } else {
-                            ""
-                        },
-                        initialOrigin = uiState.currentTrip.originAddress,
-                        initialDestination = uiState.currentTrip.destinationAddress,
+                        initialTripName = draft?.tripName.orEmpty(),
+                        initialOrigin = draft?.origin.orEmpty(),
+                        initialDestination = draft?.destination.orEmpty(),
                         initialMaxDistanceKm = uiState.maxSeparationDistanceKm,
                         initialRole = uiState.userRole,
-                        initialExtraStop = uiState.currentTrip.intermediateStopAddress,
+                        initialExtraStop = draft?.extraStop,
                         currentUserLocation = uiState.currentTrip.participants.firstOrNull()?.location
                             ?: uiState.currentTrip.originCoordinates,
                         isLoading = uiState.isRoomOperationLoading,
@@ -185,7 +185,7 @@ fun App() {
                             if (uiState.currentTrip.inviteCode.isNotBlank()) {
                                 stateHolder.navigateTo(AppScreen.SHARED_MAP)
                             } else {
-                                stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE)
+                                stateHolder.startNewRouteFlow()
                             }
                         }
                     ) { screen ->
@@ -198,7 +198,7 @@ fun App() {
                                     hasActiveTrip = uiState.currentTrip.inviteCode.isNotBlank(),
                                     activeTripCode = uiState.currentTrip.inviteCode,
                                     activeTripDestination = uiState.currentTrip.destinationName,
-                                    onSearchDestinationClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
+                                    onSearchDestinationClick = { stateHolder.startNewRouteFlow() },
                                     onEnterCodeClick = { stateHolder.navigateTo(AppScreen.JOIN_CODE) },
                                     onOpenActiveMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
                                     onNavigateMenu = { target -> stateHolder.navigateTo(target) }
@@ -210,11 +210,26 @@ fun App() {
                                     userHandle = uiState.userHandle,
                                     userVehicle = uiState.userVehicle,
                                     recentTrips = uiState.recentTrips,
+                                    activeTripCode = uiState.currentTrip.inviteCode,
+                                    isSupabaseConnected = uiState.isSupabaseConnected,
+                                    onOpenActiveMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
                                     onRepeatTripClick = { item ->
-                                        stateHolder.onHistoryTripClicked(item)
+                                        stateHolder.repeatHistoryTrip(item)
+                                    },
+                                    onRejoinTripClick = { item ->
+                                        stateHolder.rejoinHistoryTrip(item)
+                                    },
+                                    onDeleteTripClick = { itemId ->
+                                        stateHolder.deleteHistoryTrip(itemId)
                                     },
                                     onRefreshHistory = { stateHolder.syncTripHistoryFromRemote() },
-                                    onNavigateMenu = { target -> stateHolder.navigateTo(target) }
+                                    onNavigateMenu = { target ->
+                                        if (target == AppScreen.CONFIRM_ROUTE) {
+                                            stateHolder.startNewRouteFlow()
+                                        } else {
+                                            stateHolder.navigateTo(target)
+                                        }
+                                    }
                                 )
                             }
 

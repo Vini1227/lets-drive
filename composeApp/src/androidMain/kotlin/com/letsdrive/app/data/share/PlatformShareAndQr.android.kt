@@ -3,6 +3,7 @@ package com.letsdrive.app.data.share
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
@@ -45,8 +46,7 @@ actual object PlatformShareAndQr {
     actual fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit) {
         val activity = AndroidLocationHolder.currentActivity
         if (activity == null || activity.isFinishing || activity.isDestroyed) {
-            val clipCode = scanOrReadInviteCode()
-            if (clipCode != null) onCodeDetected(clipCode) else onFallbackNeeded()
+            onFallbackNeeded()
             return
         }
 
@@ -65,17 +65,15 @@ actual object PlatformShareAndQr {
                         onFallbackNeeded()
                     }
                 }
-                .addOnFailureListener {
-                    val clipCode = scanOrReadInviteCode()
-                    if (clipCode != null) {
-                        onCodeDetected(clipCode)
-                    } else {
+                .addOnFailureListener { err ->
+                    val isCancelled = (err as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_CANCELLED ||
+                        err.message?.contains("cancel", ignoreCase = true) == true
+                    if (!isCancelled) {
                         onFallbackNeeded()
                     }
                 }
         }.onFailure {
-            val clipCode = scanOrReadInviteCode()
-            if (clipCode != null) onCodeDetected(clipCode) else onFallbackNeeded()
+            onFallbackNeeded()
         }
     }
 

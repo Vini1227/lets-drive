@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import com.letsdrive.app.data.location.RouteSearchService
+import com.letsdrive.app.data.remote.AppLogger
 import io.ktor.client.request.get
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.isSuccess
@@ -23,8 +24,9 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 enum class MapBaseStyle(val label: String) {
-    DARK_MATTER("Mapa Escuro"),
     VOYAGER("Mapa de Ruas"),
+    OSM_STANDARD("OpenStreetMap"),
+    DARK_MATTER("Mapa Escuro"),
     GRID_ONLY("Grade Offline")
 }
 
@@ -49,7 +51,7 @@ data class ResolvedTileBitmap(
 object MapTileLoader {
 
     private const val MAX_CACHED_TILES = 180
-    private const val FAILED_RETRY_COOLDOWN_MS = 30_000L
+    private const val FAILED_RETRY_COOLDOWN_MS = 4_000L
 
     private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val fetchSemaphore = Semaphore(6)
@@ -59,6 +61,18 @@ object MapTileLoader {
 
     var revision by mutableIntStateOf(0)
         private set
+
+    var activeDownloads by mutableIntStateOf(0)
+        private set
+
+    var failedTileCount by mutableIntStateOf(0)
+        private set
+
+    fun retryFailedTiles() {
+        failedMarks.clear()
+        failedTileCount = 0
+        revision++
+    }
 
     fun getCachedOrParent(coord: TileCoord): ResolvedTileBitmap? {
         cache[coord]?.let { bmp ->
@@ -102,6 +116,7 @@ object MapTileLoader {
             if (failedElapsed < FAILED_RETRY_COOLDOWN_MS) return@forEach
 
             val job = loaderScope.launch {
+                activeDownloads++
                 try {
                     val bmp = fetchSemaphore.withPermit {
                         downloadAndDecodeTile(coord)
@@ -109,15 +124,20 @@ object MapTileLoader {
                     if (bmp != null) {
                         putInCache(coord, bmp)
                         failedMarks.remove(coord)
+                        failedTileCount = failedMarks.size
                         revision++
                     } else {
                         failedMarks[coord] = TimeSource.Monotonic.markNow()
+                        failedTileCount = failedMarks.size
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (_: Throwable) {
+                } catch (t: Throwable) {
+                    AppLogger.warn("MapTileLoader", "Erro inesperado no tile ${coord.z}/${coord.x}/${coord.y}", t)
                     failedMarks[coord] = TimeSource.Monotonic.markNow()
+                    failedTileCount = failedMarks.size
                 } finally {
+                    activeDownloads = (activeDownloads - 1).coerceAtLeast(0)
                     inFlight.remove(coord)
                 }
             }
@@ -141,18 +161,32 @@ object MapTileLoader {
     @OptIn(ExperimentalResourceApi::class)
     private suspend fun downloadAndDecodeTile(coord: TileCoord): ImageBitmap? {
         val urls = buildCandidateUrls(coord)
-        val client = RouteSearchService.httpClientInstance
+        val client = RouteSearchService.tileHttpClient
+        var lastError: Throwable? = null
         for (url in urls) {
             val decoded = runCatching {
                 val response = client.get(url)
-                if (!response.status.isSuccess()) return@runCatching null
+                if (!response.status.isSuccess()) {
+                    error("HTTP ${response.status.value}")
+                }
                 val bytes = response.readRawBytes()
-                if (bytes.isEmpty()) return@runCatching null
+                if (bytes.isEmpty()) {
+                    error("Resposta vazia")
+                }
                 withContext(Dispatchers.Default) {
                     bytes.decodeToImageBitmap()
                 }
+            }.onFailure { err ->
+                lastError = err
             }.getOrNull()
             if (decoded != null) return decoded
+        }
+        if (urls.isNotEmpty()) {
+            AppLogger.warn(
+                "MapTileLoader",
+                "Falha ao baixar tile ${coord.style.name} ${coord.z}/${coord.x}/${coord.y}",
+                lastError
+            )
         }
         return null
     }
@@ -165,13 +199,17 @@ object MapTileLoader {
             else -> "d"
         }
         return when (coord.style) {
-            MapBaseStyle.DARK_MATTER -> listOf(
-                "https://$sub.basemaps.cartocdn.com/dark_all/${coord.z}/${coord.x}/${coord.y}.png",
-                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
-            )
             MapBaseStyle.VOYAGER -> listOf(
                 "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png",
                 "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
+            )
+            MapBaseStyle.OSM_STANDARD -> listOf(
+                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png",
+                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png"
+            )
+            MapBaseStyle.DARK_MATTER -> listOf(
+                "https://$sub.basemaps.cartocdn.com/dark_all/${coord.z}/${coord.x}/${coord.y}.png",
+                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png"
             )
             MapBaseStyle.GRID_ONLY -> emptyList()
         }

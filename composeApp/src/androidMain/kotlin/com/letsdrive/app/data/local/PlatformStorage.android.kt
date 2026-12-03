@@ -8,6 +8,8 @@ actual object PlatformStorage {
     private const val PREFS_NAME = "lets_drive_prefs"
     private val memoryFallback = mutableMapOf<String, Any>()
 
+    actual fun isWebBrowser(): Boolean = false
+
     private val prefs: SharedPreferences?
         get() = AndroidLocationHolder.appContext
             ?.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)

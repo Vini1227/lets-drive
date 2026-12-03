@@ -5,6 +5,8 @@ import kotlinx.browser.window
 actual object PlatformStorage {
     private val memoryFallback = mutableMapOf<String, String>()
 
+    actual fun isWebBrowser(): Boolean = true
+
     actual fun getString(key: String, defaultValue: String): String {
         val stored = runCatching { window.localStorage.getItem(key) }.getOrNull()
         return stored ?: memoryFallback[key] ?: defaultValue

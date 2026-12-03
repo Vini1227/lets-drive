@@ -33,6 +33,7 @@ fun WelcomeScreen(
     onRegisterClick: () -> Unit,
     isLoading: Boolean = false,
     errorMessage: String? = null,
+    onClearError: () -> Unit = {},
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
     var showQuickLoginDialog by remember { mutableStateOf(false) }
@@ -78,7 +79,10 @@ fun WelcomeScreen(
                     .height(52.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(FigmaTealPrimary)
-                    .clickable(enabled = !isLoading) { showQuickLoginDialog = true },
+                    .clickable(enabled = !isLoading) {
+                        onClearError()
+                        showQuickLoginDialog = true
+                    },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -291,6 +295,7 @@ fun LoginScreen(
     errorMessage: String? = null,
     infoMessage: String? = null,
     isLoading: Boolean = false,
+    onClearError: () -> Unit = {},
     onLoginWithEmail: (email: String, pass: String) -> Unit = { _, _ -> },
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> },
     onResetPassword: (email: String) -> Unit = {}
@@ -367,7 +372,7 @@ fun LoginScreen(
             Spacer(Modifier.height(16.dp))
 
             Text(
-                text = "E-mail ou Usuário",
+                text = "E-mail",
                 color = FigmaTextWhite,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
@@ -375,7 +380,10 @@ fun LoginScreen(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = username,
-                onValueChange = { username = it },
+                onValueChange = {
+                    username = it
+                    onClearError()
+                },
                 placeholder = {
                     Text(
                         "Digite Seu E-mail",
@@ -406,7 +414,10 @@ fun LoginScreen(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
+                onValueChange = {
+                    password = it
+                    onClearError()
+                },
                 placeholder = {
                     Text(
                         "Digite Sua Senha",
@@ -501,7 +512,10 @@ fun LoginScreen(
             QuickGuestOutlineButton(
                 text = "Entrar Rápido sem E-mail",
                 enabled = !isLoading,
-                onClick = { showQuickLoginDialog = true }
+                onClick = {
+                    onClearError()
+                    showQuickLoginDialog = true
+                }
             )
         }
 
@@ -597,6 +611,7 @@ fun RegisterScreen(
     onBackToLogin: () -> Unit,
     errorMessage: String? = null,
     isLoading: Boolean = false,
+    onClearError: () -> Unit = {},
     onRegisterWithEmail: (name: String, email: String, vehicle: String, pass: String) -> Unit = { _, _, _, _ -> },
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
@@ -657,7 +672,10 @@ fun RegisterScreen(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = name,
-                onValueChange = { name = it },
+                onValueChange = {
+                    name = it
+                    onClearError()
+                },
                 placeholder = {
                     Text("Ex: Caio", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 },
@@ -678,7 +696,10 @@ fun RegisterScreen(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = email,
-                onValueChange = { email = it },
+                onValueChange = {
+                    email = it
+                    onClearError()
+                },
                 placeholder = {
                     Text("seuemail@exemplo.com", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 },
@@ -720,7 +741,10 @@ fun RegisterScreen(
             Spacer(Modifier.height(6.dp))
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
+                onValueChange = {
+                    password = it
+                    onClearError()
+                },
                 placeholder = {
                     Text("Crie Uma Senha (mínimo 6 dígitos)", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 },
@@ -771,7 +795,10 @@ fun RegisterScreen(
             QuickGuestOutlineButton(
                 text = "Entrar Rápido sem E-mail",
                 enabled = !isLoading,
-                onClick = { showQuickLoginDialog = true }
+                onClick = {
+                    onClearError()
+                    showQuickLoginDialog = true
+                }
             )
         }
     }

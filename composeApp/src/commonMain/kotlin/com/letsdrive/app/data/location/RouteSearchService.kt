@@ -1,5 +1,6 @@
 package com.letsdrive.app.data.location
 
+import com.letsdrive.app.data.local.PlatformStorage
 import com.letsdrive.app.data.remote.AppLogger
 import com.letsdrive.app.model.LatLng
 import io.ktor.client.*
@@ -71,18 +72,48 @@ class RouteSearchService {
                 connectTimeoutMillis = 8_000L
                 socketTimeoutMillis = 10_000L
             }
-            defaultRequest {
-                header(HttpHeaders.UserAgent, APP_USER_AGENT)
-                header(HttpHeaders.AcceptLanguage, "pt-BR,pt;q=0.9")
+            if (!PlatformStorage.isWebBrowser()) {
+                defaultRequest {
+                    header(HttpHeaders.UserAgent, APP_USER_AGENT)
+                    header(HttpHeaders.AcceptLanguage, "pt-BR,pt;q=0.9")
+                }
+            }
+        }
+
+        private val sharedTileHttpClient = HttpClient {
+            install(HttpTimeout) {
+                requestTimeoutMillis = 8_000L
+                connectTimeoutMillis = 6_000L
+                socketTimeoutMillis = 8_000L
+            }
+            if (!PlatformStorage.isWebBrowser()) {
+                defaultRequest {
+                    header(HttpHeaders.UserAgent, APP_USER_AGENT)
+                }
             }
         }
 
         internal val httpClientInstance: HttpClient
             get() = sharedHttpClient
+
+        internal val tileHttpClient: HttpClient
+            get() = sharedTileHttpClient
+
+        fun isCurrentLocationPlaceholder(text: String): Boolean {
+            val norm = text.trim().lowercase()
+            return norm.isEmpty() ||
+                norm == "minha localização atual" ||
+                norm == "minha localizacao atual" ||
+                norm.startsWith("localização gps") ||
+                norm.startsWith("localizacao gps")
+        }
     }
 
     private val httpClient get() = sharedHttpClient
     private val json = Json { ignoreUnknownKeys = true }
+
+    fun isCurrentLocationPlaceholder(text: String): Boolean =
+        Companion.isCurrentLocationPlaceholder(text)
 
     private suspend fun throttledNominatimGet(
         url: String,
@@ -329,16 +360,16 @@ class RouteSearchService {
 
     /**
      * Resolve coordenadas de forma assíncrona consultando o catálogo local, cache, Photon
-     * e, como fallback, a API Nominatim OpenStreetMap.
+     * e, como fallback, a API Nominatim OpenStreetMap; retorna null se nenhum endereço for encontrado.
      */
-    suspend fun resolveCoordinatesAsync(address: String, default: LatLng): LatLng {
+    suspend fun tryResolveCoordinatesAsync(address: String, proximity: LatLng? = null): LatLng? {
         val clean = address.trim()
-        if (clean.isEmpty()) return default
+        if (clean.isEmpty()) return null
 
         resolveFromLocalOrCache(clean)?.let { return it }
 
         if (clean.length >= 2) {
-            val photonMatch = searchViaPhoton(query = clean, limit = 1, proximity = default).firstOrNull()
+            val photonMatch = searchViaPhoton(query = clean, limit = 1, proximity = proximity).firstOrNull()
             if (photonMatch != null) {
                 cachePlace(clean, photonMatch.coordinates)
                 return photonMatch.coordinates
@@ -367,13 +398,21 @@ class RouteSearchService {
                     coords
                 } else null
             }.onFailure {
-                AppLogger.warn("RouteSearchService", "Nominatim resolveCoordinatesAsync falhou para '$clean'", it)
+                AppLogger.warn("RouteSearchService", "Nominatim tryResolveCoordinatesAsync falhou para '$clean'", it)
             }.getOrNull()
 
             if (remote != null) return remote
         }
 
-        return default
+        return null
+    }
+
+    /**
+     * Resolve coordenadas de forma assíncrona consultando o catálogo local, cache, Photon
+     * e, como fallback, a API Nominatim OpenStreetMap.
+     */
+    suspend fun resolveCoordinatesAsync(address: String, default: LatLng): LatLng {
+        return tryResolveCoordinatesAsync(address, proximity = default) ?: default
     }
 
     /**
@@ -438,9 +477,14 @@ class RouteSearchService {
     suspend fun calculateRoute(
         originText: String,
         destinationText: String,
-        extraStopText: String? = null
+        extraStopText: String? = null,
+        fallbackOriginCoords: LatLng = LatLng(-9.6498, -35.7089)
     ): RouteMetrics {
-        val originCoords = resolveCoordinatesAsync(originText, default = LatLng(-9.6498, -35.7089))
+        val originCoords = if (isCurrentLocationPlaceholder(originText)) {
+            fallbackOriginCoords
+        } else {
+            resolveCoordinatesAsync(originText, default = fallbackOriginCoords)
+        }
         val destCoords = resolveCoordinatesAsync(destinationText, default = LatLng(-9.5120, -35.6810))
         val cleanStop = extraStopText?.trim()?.takeIf { it.isNotBlank() }
         val stopCoords = cleanStop?.let { stopQuery ->
