@@ -30,6 +30,15 @@ actual object PlatformShareAndQr {
         }.getOrNull()
     }
 
+    actual fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit) {
+        val clipCode = scanOrReadInviteCode()
+        if (clipCode != null) {
+            onCodeDetected(clipCode)
+        } else {
+            onFallbackNeeded()
+        }
+    }
+
     actual fun consumeInitialInviteCodeFromLaunch(): String? = DeepLinkBus.consumePendingCode()
 }
 

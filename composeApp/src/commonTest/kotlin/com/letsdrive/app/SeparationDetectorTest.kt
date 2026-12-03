@@ -108,5 +108,35 @@ class SeparationDetectorTest {
         assertTrue(trip.participants.any { it.id == "sim-test" && it.status == ParticipantStatus.SEPARATED })
         assertNotNull(trip.activeSeparationAlert)
     }
+
+    @Test
+    fun encodeDecodeOriginStopAndCustomTripNameWorkCleanly() {
+        val encoded = SeparationDetector.encodeOriginWithOptionalStop("Maceió Centro", "Posto Tabuleiro")
+        val (decodedOrigin, decodedStop) = SeparationDetector.decodeOriginAndOptionalStop(encoded)
+
+        assertEquals("Maceió Centro", decodedOrigin)
+        assertEquals("Posto Tabuleiro", decodedStop)
+
+        val (plainOrigin, plainStop) = SeparationDetector.decodeOriginAndOptionalStop("Ponta Verde")
+        assertEquals("Ponta Verde", plainOrigin)
+        assertEquals(null, plainStop)
+
+        val trip = SeparationDetector.buildTripState(
+            tripId = "trip-custom-1",
+            tripName = "Comboio Família",
+            origin = decodedOrigin,
+            destination = "Maragogi, AL",
+            inviteCode = "#FAM12345",
+            maxDistKm = 3.0,
+            isSeparated = false,
+            userLocation = LatLng(-9.6600, -35.7100),
+            originCoords = LatLng(-9.6600, -35.7100),
+            destinationCoords = LatLng(-9.0122, -35.2225),
+            intermediateStopAddress = decodedStop
+        )
+
+        assertEquals("Comboio Família", trip.name)
+        assertEquals("Posto Tabuleiro", trip.intermediateStopAddress)
+    }
 }
 

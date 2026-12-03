@@ -168,9 +168,16 @@ fun HistoryScreen(
                             .fillMaxWidth()
                             .padding(horizontal = 21.dp, vertical = 10.dp)
                     ) {
-                        // Data no canto superior direito (ex: "02/11/26" igual ao node 30:86)
+                        // Data e nome no canto superior direito
+                        val headerMeta = buildList {
+                            if (item.tripName.isNotBlank() && item.tripName != "Rota até ${item.destinationAddress}") {
+                                add(item.tripName)
+                            }
+                            add(item.dateLabel)
+                            if (item.inviteCode.isNotBlank()) add(item.inviteCode)
+                        }.joinToString(" • ")
                         Text(
-                            text = if (item.inviteCode.isNotBlank()) "${item.dateLabel} • ${item.inviteCode}" else item.dateLabel,
+                            text = headerMeta,
                             color = FigmaTextSubtle,
                             fontSize = 11.sp,
                             modifier = Modifier
@@ -178,23 +185,51 @@ fun HistoryScreen(
                                 .padding(end = 6.dp, bottom = 4.dp)
                         )
 
-                        // Card bg white 16% opacity, rounded 7px, height 85px (igual ao Rectangle 21 do Figma)
+                        val isActiveTrip = item.status == "ACTIVE"
+                        val isCompletedTrip = item.status == "COMPLETED"
+                        val statusLabel = when {
+                            isActiveTrip -> "Em Andamento • Entrar"
+                            isCompletedTrip -> "Viagem Concluída"
+                            else -> "Viagem Cancelada"
+                        }
+                        val statusColor = when {
+                            isActiveTrip -> FigmaTealPrimary
+                            isCompletedTrip -> FigmaTextWhite
+                            else -> FigmaDangerRed
+                        }
+                        val statusIcon = when {
+                            isActiveTrip -> Icons.Default.DirectionsCar
+                            isCompletedTrip -> Icons.Default.CheckCircle
+                            else -> Icons.Default.Cancel
+                        }
+
+                        // Card bg white 16% opacity, rounded 7px
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(7.dp))
                                 .background(Color.White.copy(alpha = 0.16f))
+                                .then(
+                                    if (isActiveTrip) {
+                                        Modifier.border(1.dp, FigmaTealPrimary.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                                 .clickable { onRepeatTripClick(item) }
                                 .padding(horizontal = 14.dp, vertical = 12.dp)
                         ) {
                             Column(modifier = Modifier.fillMaxWidth()) {
-                                // Linha 1: Origem + Tag de Status (Concluída / Cancelada)
+                                // Linha 1: Origem + Tag de Status
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    ) {
                                         Icon(
                                             imageVector = Icons.Default.LocationOn,
                                             contentDescription = null,
@@ -206,22 +241,23 @@ fun HistoryScreen(
                                             text = item.originAddress,
                                             color = FigmaTextWhite,
                                             fontSize = 13.sp,
-                                            fontWeight = FontWeight.Light
+                                            fontWeight = FontWeight.Light,
+                                            maxLines = 1
                                         )
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = if (item.isCompleted) "Viagem Concluída" else "Viagem Cancelada",
-                                            color = FigmaTextWhite,
+                                            text = statusLabel,
+                                            color = statusColor,
                                             fontSize = 10.sp,
-                                            fontWeight = FontWeight.Medium
+                                            fontWeight = if (isActiveTrip) FontWeight.Bold else FontWeight.Medium
                                         )
                                         Spacer(Modifier.width(5.dp))
                                         Icon(
-                                            imageVector = if (item.isCompleted) Icons.Default.CheckCircle else Icons.Default.Cancel,
+                                            imageVector = statusIcon,
                                             contentDescription = null,
-                                            tint = if (item.isCompleted) Color.White else FigmaDangerRed,
+                                            tint = statusColor,
                                             modifier = Modifier.size(14.dp)
                                         )
                                     }
@@ -266,6 +302,8 @@ fun SettingsScreen(
     areNotificationsEnabled: Boolean = true,
     isSupabaseConnected: Boolean = false,
     supabaseProjectUrl: String = "",
+    isCurrentUserHost: Boolean = true,
+    hasActiveRemoteTrip: Boolean = false,
     onUpdateMaxDistance: (Double) -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit = {},
@@ -342,14 +380,16 @@ fun SettingsScreen(
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Usa consultas geoespaciais (PostGIS / MongoDB 2dsphere) para disparar um alerta assim que a distância entre participantes passar deste valor.",
+                            text = "Usa consultas geoespaciais no PostgreSQL + PostGIS (geography(Point, 4326), ST_Distance e ST_DWithin) para disparar um alerta assim que a distância entre participantes ultrapassar este valor.",
                             color = FigmaTextMuted,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
                         Spacer(Modifier.height(8.dp))
+                        val canAdjustThreshold = !hasActiveRemoteTrip || isCurrentUserHost
                         Slider(
                             value = sliderVal,
+                            enabled = canAdjustThreshold,
                             onValueChange = {
                                 sliderVal = it
                                 onUpdateMaxDistance((it * 10).roundToInt() / 10.0)
@@ -360,6 +400,14 @@ fun SettingsScreen(
                                 activeTrackColor = FigmaTealPrimary
                             )
                         )
+                        if (!canAdjustThreshold) {
+                            Text(
+                                text = "Durante uma viagem ativa, apenas o anfitrião da sala pode alterar o limite do grupo.",
+                                color = FigmaTextSubtle,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
                     }
                 }
 

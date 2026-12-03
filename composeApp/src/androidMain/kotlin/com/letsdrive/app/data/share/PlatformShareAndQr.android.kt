@@ -3,6 +3,9 @@ package com.letsdrive.app.data.share
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.letsdrive.app.data.location.AndroidLocationHolder
 
 actual object PlatformShareAndQr {
@@ -37,6 +40,43 @@ actual object PlatformShareAndQr {
                 ?.toString()
             QrCodeEncoder.extractInviteCode(clipText)
         }.getOrNull()
+    }
+
+    actual fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit) {
+        val activity = AndroidLocationHolder.currentActivity
+        if (activity == null || activity.isFinishing || activity.isDestroyed) {
+            val clipCode = scanOrReadInviteCode()
+            if (clipCode != null) onCodeDetected(clipCode) else onFallbackNeeded()
+            return
+        }
+
+        runCatching {
+            val options = GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .enableAutoZoom()
+                .build()
+            val scanner = GmsBarcodeScanning.getClient(activity, options)
+            scanner.startScan()
+                .addOnSuccessListener { barcode ->
+                    val detected = QrCodeEncoder.extractInviteCode(barcode.rawValue)
+                    if (detected != null) {
+                        onCodeDetected(detected)
+                    } else {
+                        onFallbackNeeded()
+                    }
+                }
+                .addOnFailureListener {
+                    val clipCode = scanOrReadInviteCode()
+                    if (clipCode != null) {
+                        onCodeDetected(clipCode)
+                    } else {
+                        onFallbackNeeded()
+                    }
+                }
+        }.onFailure {
+            val clipCode = scanOrReadInviteCode()
+            if (clipCode != null) onCodeDetected(clipCode) else onFallbackNeeded()
+        }
     }
 
     actual fun consumeInitialInviteCodeFromLaunch(): String? = DeepLinkBus.consumePendingCode()

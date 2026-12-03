@@ -101,6 +101,9 @@ fun App() {
                                     userName = uiState.userName,
                                     userHandle = uiState.userHandle,
                                     userVehicle = uiState.userVehicle,
+                                    hasActiveTrip = uiState.currentTrip.inviteCode.isNotBlank(),
+                                    activeTripCode = uiState.currentTrip.inviteCode,
+                                    activeTripDestination = uiState.currentTrip.destinationName,
                                     onSearchDestinationClick = { stateHolder.navigateTo(AppScreen.CONFIRM_ROUTE) },
                                     onEnterCodeClick = { stateHolder.navigateTo(AppScreen.JOIN_CODE) },
                                     onOpenActiveMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
@@ -128,8 +131,13 @@ fun App() {
                                 ConfirmRouteScreen(
                                     userHandle = uiState.userHandle,
                                     userVehicle = uiState.userVehicle,
+                                    initialTripName = if (uiState.currentTrip.inviteCode.isNotBlank()) {
+                                        uiState.currentTrip.name
+                                    } else {
+                                        ""
+                                    },
                                     initialOrigin = uiState.currentTrip.originAddress,
-                                    initialDestination = uiState.currentTrip.destinationName,
+                                    initialDestination = uiState.currentTrip.destinationAddress,
                                     initialMaxDistanceKm = uiState.maxSeparationDistanceKm,
                                     initialRole = uiState.userRole,
                                     initialExtraStop = uiState.currentTrip.intermediateStopAddress,
@@ -138,8 +146,15 @@ fun App() {
                                     isLoading = uiState.isRoomOperationLoading,
                                     errorMessage = uiState.roomOperationError,
                                     onClearError = { stateHolder.clearRoomError() },
-                                    onConfirmRoute = { origin, dest, extraStop, maxDist, role ->
-                                        stateHolder.confirmDestinationAndGenerateRoom(origin, dest, maxDist, role, extraStop)
+                                    onConfirmRoute = { tripName, origin, dest, extraStop, maxDist, role ->
+                                        stateHolder.confirmDestinationAndGenerateRoom(
+                                            origin = origin,
+                                            destination = dest,
+                                            maxDistanceKm = maxDist,
+                                            role = role,
+                                            extraStop = extraStop,
+                                            customTripName = tripName
+                                        )
                                     },
                                     onBack = { stateHolder.navigateTo(AppScreen.HOME) },
                                     onNavigateMenu = { target -> stateHolder.navigateTo(target) }
@@ -164,6 +179,7 @@ fun App() {
                                     isSharingLocation = uiState.isSharingLocation,
                                     isSimulatingSeparation = uiState.isSimulatingSeparation,
                                     focusedParticipantId = uiState.focusedParticipantId,
+                                    focusRequestRevision = uiState.focusRequestRevision,
                                     confirmedMeetingPointName = uiState.confirmedMeetingPointName,
                                     isHardwareGpsActive = uiState.isHardwareGpsActive,
                                     gpsStatus = uiState.gpsStatus,
@@ -186,12 +202,7 @@ fun App() {
                                     userVehicle = uiState.userVehicle,
                                     recentTrips = uiState.recentTrips,
                                     onRepeatTripClick = { item ->
-                                        stateHolder.confirmDestinationAndGenerateRoom(
-                                            origin = item.originAddress,
-                                            destination = item.destinationAddress,
-                                            maxDistanceKm = uiState.maxSeparationDistanceKm,
-                                            role = uiState.userRole
-                                        )
+                                        stateHolder.onHistoryTripClicked(item)
                                     },
                                     onRefreshHistory = { stateHolder.syncTripHistoryFromRemote() },
                                     onNavigateMenu = { target -> stateHolder.navigateTo(target) }
@@ -207,6 +218,8 @@ fun App() {
                                     areNotificationsEnabled = uiState.areNotificationsEnabled,
                                     isSupabaseConnected = uiState.isSupabaseConnected,
                                     supabaseProjectUrl = uiState.supabaseProjectUrl,
+                                    isCurrentUserHost = uiState.isCurrentUserTripHost,
+                                    hasActiveRemoteTrip = uiState.currentTrip.inviteCode.isNotBlank() && uiState.isSupabaseConnected,
                                     onUpdateMaxDistance = { stateHolder.updateMaxSeparationThreshold(it) },
                                     onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
                                     onToggleNotifications = { stateHolder.toggleNotifications(it) },

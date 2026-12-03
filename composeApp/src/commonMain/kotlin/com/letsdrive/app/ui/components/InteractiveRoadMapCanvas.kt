@@ -115,6 +115,7 @@ fun InteractiveRoadMapCanvas(
     participants: List<Participant>,
     isSimulatingSeparation: Boolean,
     focusedParticipantId: String?,
+    focusRequestRevision: Int = 0,
     selectedMeetingPointName: String?,
     destinationName: String = "Destino",
     originCoordinates: LatLng = LatLng(-9.6498, -35.7089),
@@ -212,13 +213,17 @@ fun InteractiveRoadMapCanvas(
         }
     }
 
-    // Centraliza no participante focado ao selecionar no mapa ou lista
-    LaunchedEffect(focusedParticipantId) {
+    // Centraliza no participante focado ao selecionar no mapa ou na lista
+    LaunchedEffect(focusedParticipantId, focusRequestRevision) {
         val target = participants.firstOrNull { it.id == focusedParticipantId }
-        if (target != null && hasInitializedCamera) {
+        if (target != null && (hasInitializedCamera || focusRequestRevision > 0)) {
             cameraLat = target.location.latitude
             cameraLon = target.location.longitude
-            if (mapZoom < 13.0f) mapZoom = 13.5f
+            if (focusRequestRevision > 0 && mapZoom < 14.5f) {
+                mapZoom = 14.8f
+            } else if (mapZoom < 13.0f) {
+                mapZoom = 13.5f
+            }
         }
     }
 
@@ -708,9 +713,9 @@ fun InteractiveRoadMapCanvas(
             }
 
             // Marcadores dos participantes ancorados nas coordenadas LatLng reais
-            participants.forEachIndexed { index, p ->
-                val pScreen = projectToScreen(
-                    point = p.location,
+            val baseOffsets = participants.map { participant ->
+                projectToScreen(
+                    point = participant.location,
                     cameraLat = cameraLat,
                     cameraLon = cameraLon,
                     zoom = mapZoom,
@@ -718,8 +723,27 @@ fun InteractiveRoadMapCanvas(
                     viewportHeightPx = viewportSize.height.toFloat(),
                     density = density
                 )
-                // Pequeno deslocamento caso dois participantes estejam exatamente na mesma coordenada (ex: no destino)
-                val overlapOffsetPx = if (p.role == ParticipantRole.STATIONARY_HOST) index * 22 * density else 0f
+            }
+            val clusterThresholdPx = 32f * density
+            participants.forEachIndexed { index, p ->
+                val pScreen = baseOffsets[index]
+                var clusterRank = 0
+                for (prevIdx in 0 until index) {
+                    val prevOffset = baseOffsets[prevIdx]
+                    if (hypot(pScreen.x - prevOffset.x, pScreen.y - prevOffset.y) < clusterThresholdPx) {
+                        clusterRank++
+                    }
+                }
+                val overlapOffsetX = if (clusterRank > 0) {
+                    (if (clusterRank % 2 == 1) 1 else -1) * 16f * density
+                } else {
+                    0f
+                }
+                val overlapOffsetY = if (clusterRank > 0) {
+                    clusterRank * 24f * density
+                } else {
+                    0f
+                }
 
                 val isSeparated = p.status == ParticipantStatus.SEPARATED
                 val isFocused = focusedParticipantId == p.id
@@ -734,8 +758,8 @@ fun InteractiveRoadMapCanvas(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (pScreen.x - 18 * density).roundToInt(),
-                                y = (pScreen.y - 18 * density + overlapOffsetPx).roundToInt()
+                                x = (pScreen.x - 18 * density + overlapOffsetX).roundToInt(),
+                                y = (pScreen.y - 18 * density + overlapOffsetY).roundToInt()
                             )
                         }
                         .clickable { onSelectParticipant(p.id) }

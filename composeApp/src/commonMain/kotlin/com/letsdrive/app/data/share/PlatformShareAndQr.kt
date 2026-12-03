@@ -39,6 +39,7 @@ object DeepLinkBus {
 expect object PlatformShareAndQr {
     fun shareTripInvite(inviteCode: String, destinationName: String, inviteLink: String)
     fun scanOrReadInviteCode(): String?
+    fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit)
     fun consumeInitialInviteCodeFromLaunch(): String?
 }
 

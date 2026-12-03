@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AndroidLocationHolder.init(this)
+        AndroidLocationHolder.currentActivity = this
         AndroidLocationHolder.permissionRequestCallback = {
             requestMissingPermissions()
         }
@@ -50,10 +51,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        AndroidLocationHolder.currentActivity = this
         AndroidLocationHolder.notifyPermissionResult()
     }
 
     override fun onDestroy() {
+        if (AndroidLocationHolder.currentActivity === this) {
+            AndroidLocationHolder.currentActivity = null
+        }
         AndroidLocationHolder.permissionRequestCallback = null
         super.onDestroy()
     }

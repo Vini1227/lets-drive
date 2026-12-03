@@ -88,6 +88,7 @@ kotlin {
             implementation(libs.androidx.activity.compose)
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.ktor.client.okhttp)
+            implementation(libs.play.services.code.scanner)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)

@@ -23,6 +23,8 @@ object AndroidLocationHolder {
     var appContext: Context? = null
         private set
 
+    var currentActivity: android.app.Activity? = null
+
     var permissionRequestCallback: (() -> Unit)? = null
 
     private val _permissionEpoch = MutableStateFlow(0)

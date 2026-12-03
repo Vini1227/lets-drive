@@ -69,7 +69,9 @@ data class HistoricalTripItem(
     val originAddress: String,
     val destinationAddress: String,
     val isCompleted: Boolean,
-    val inviteCode: String = ""
+    val inviteCode: String = "",
+    val status: String = if (isCompleted) "COMPLETED" else "CANCELLED",
+    val tripName: String = ""
 )
 
 data class Trip(

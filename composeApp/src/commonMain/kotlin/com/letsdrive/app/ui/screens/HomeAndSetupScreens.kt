@@ -58,6 +58,9 @@ fun HomeScreen(
     userName: String,
     userHandle: String,
     userVehicle: String,
+    hasActiveTrip: Boolean = false,
+    activeTripCode: String = "",
+    activeTripDestination: String = "",
     onSearchDestinationClick: () -> Unit,
     onEnterCodeClick: () -> Unit,
     onOpenActiveMapClick: () -> Unit,
@@ -124,9 +127,51 @@ fun HomeScreen(
 
             Spacer(Modifier.height(28.dp))
 
+            if (hasActiveTrip) {
+                Row(
+                    modifier = Modifier
+                        .width(332.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(FigmaTealPrimary.copy(alpha = 0.16f))
+                        .border(1.dp, FigmaTealPrimary.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
+                        .clickable { onOpenActiveMapClick() }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(CircleShape)
+                            .background(FigmaNeonCyan)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Viagem ativa $activeTripCode",
+                            color = FigmaNeonCyan,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Rumo a $activeTripDestination • Toque para abrir",
+                            color = FigmaTextWhite,
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = FigmaTealPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+
             // Ilustração central estilo "order-ride/cuate" do Figma (Smartphone com mapa + personagem + carro)
             HomeIllustrationCard(
-                onClick = onOpenActiveMapClick
+                onClick = if (hasActiveTrip) onOpenActiveMapClick else onSearchDestinationClick
             )
 
             Spacer(Modifier.height(20.dp))
@@ -162,13 +207,23 @@ fun HomeScreen(
                 }
 
                 Button(
-                    onClick = onOpenActiveMapClick,
+                    onClick = if (hasActiveTrip) onOpenActiveMapClick else onSearchDestinationClick,
                     colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
                     shape = RoundedCornerShape(20.dp)
                 ) {
-                    Icon(Icons.Default.Map, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    Icon(
+                        imageVector = if (hasActiveTrip) Icons.Default.Map else Icons.Default.AddRoad,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp)
+                    )
                     Spacer(Modifier.width(6.dp))
-                    Text("Ver Mapa Neon", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = if (hasActiveTrip) "Voltar ao Mapa Ativo" else "Criar Nova Viagem",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }
@@ -449,15 +504,23 @@ fun JoinCodeScreen(
                         .background(FigmaSheetBg)
                         .border(1.dp, FigmaTealPrimary.copy(alpha = 0.65f), RoundedCornerShape(7.dp))
                         .clickable {
-                            val detected = PlatformShareAndQr.scanOrReadInviteCode()
-                                ?: QrCodeEncoder.extractInviteCode(clipboardManager.getText()?.text)
-                            if (detected != null) {
-                                tripCode = detected
-                                scanFeedback = "Código $detected detectado do convite!"
-                            } else {
-                                pastedInviteInput = clipboardManager.getText()?.text.orEmpty()
-                                showInviteHelperDialog = true
-                            }
+                            PlatformShareAndQr.launchQrScanner(
+                                onCodeDetected = { detected ->
+                                    tripCode = detected
+                                    scanFeedback = "Código $detected lido com sucesso!"
+                                    onJoinTrip(detected, selectedRole)
+                                },
+                                onFallbackNeeded = {
+                                    val clip = QrCodeEncoder.extractInviteCode(clipboardManager.getText()?.text)
+                                    if (clip != null) {
+                                        tripCode = clip
+                                        scanFeedback = "Código $clip detectado da área de transferência!"
+                                    } else {
+                                        pastedInviteInput = clipboardManager.getText()?.text.orEmpty()
+                                        showInviteHelperDialog = true
+                                    }
+                                }
+                            )
                         },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
@@ -618,6 +681,7 @@ private fun IsometricRideIllustration() {
 fun ConfirmRouteScreen(
     userHandle: String,
     userVehicle: String,
+    initialTripName: String = "",
     initialOrigin: String,
     initialDestination: String,
     initialMaxDistanceKm: Double,
@@ -627,10 +691,11 @@ fun ConfirmRouteScreen(
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onClearError: () -> Unit = {},
-    onConfirmRoute: (origin: String, destination: String, extraStop: String?, maxDistKm: Double, role: ParticipantRole) -> Unit,
+    onConfirmRoute: (tripName: String, origin: String, destination: String, extraStop: String?, maxDistKm: Double, role: ParticipantRole) -> Unit,
     onBack: () -> Unit,
     onNavigateMenu: (AppScreen) -> Unit
 ) {
+    var tripName by remember { mutableStateOf(initialTripName) }
     var origin by remember { mutableStateOf(initialOrigin) }
     var destination by remember { mutableStateOf(initialDestination) }
     var extraStop by remember { mutableStateOf(initialExtraStop.orEmpty()) }
@@ -689,7 +754,36 @@ fun ConfirmRouteScreen(
                 onProfileClick = { onNavigateMenu(AppScreen.PROFILE) }
             )
 
-            Spacer(Modifier.height(28.dp))
+            Spacer(Modifier.height(20.dp))
+
+            OutlinedTextField(
+                value = tripName,
+                onValueChange = { tripName = it },
+                label = { Text("Nome da viagem (opcional)", fontSize = 11.sp) },
+                placeholder = {
+                    Text(
+                        "Ex: Comboio Praia / Família",
+                        color = Color.White.copy(alpha = 0.4f),
+                        fontSize = 12.sp
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Default.Edit, contentDescription = null, tint = FigmaTealPrimary)
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(7.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = FigmaTealPrimary,
+                    unfocusedBorderColor = Color.White.copy(alpha = 0.45f),
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 32.dp)
+            )
+
+            Spacer(Modifier.height(14.dp))
 
             // Bloco de Origem e Destino conectados por linha lateral + botão "+" (exatamente como no iPhone 17 - 4)
             Row(
@@ -730,6 +824,13 @@ fun ConfirmRouteScreen(
                     OutlinedTextField(
                         value = origin,
                         onValueChange = { origin = it },
+                        placeholder = {
+                            Text(
+                                "Origem (ou toque no GPS à direita)",
+                                color = Color.White.copy(alpha = 0.4f),
+                                fontSize = 12.sp
+                            )
+                        },
                         leadingIcon = {
                             Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White)
                         },
@@ -780,6 +881,13 @@ fun ConfirmRouteScreen(
                             onValueChange = {
                                 destination = it
                                 activeSearchTarget = "dest"
+                            },
+                            placeholder = {
+                                Text(
+                                    "Para onde vocês vão? (Ex: Praia da Palma)",
+                                    color = Color.White.copy(alpha = 0.4f),
+                                    fontSize = 12.sp
+                                )
                             },
                             leadingIcon = {
                                 Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White)
@@ -1033,7 +1141,7 @@ fun ConfirmRouteScreen(
                         onClearError()
                         val roundedDist = (maxDistanceKm * 10).roundToInt() / 10.0
                         val activeStop = extraStop.trim().takeIf { showExtraStop && it.isNotBlank() }
-                        onConfirmRoute(origin, destination, activeStop, roundedDist, selectedRole)
+                        onConfirmRoute(tripName, origin, destination, activeStop, roundedDist, selectedRole)
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -1133,6 +1241,15 @@ fun RoomCreatedScreen(
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Light
             )
+            if (trip.name.isNotBlank() && trip.name != "Rota até ${trip.destinationName}") {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = trip.name,
+                    color = FigmaNeonCyan,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
 
             Spacer(Modifier.height(26.dp))
 

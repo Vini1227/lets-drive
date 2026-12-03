@@ -35,6 +35,8 @@ class SessionStorageManager {
         const val KEY_NOTIFICATIONS_ENABLED = "pref_notifications_enabled"
         const val KEY_DEVICE_USER_ID = "auth_device_user_id"
         const val KEY_RECENT_TRIPS_JSON = "pref_recent_trips_json"
+        const val KEY_ACTIVE_TRIP_CODE = "active_trip_invite_code"
+        const val KEY_ACTIVE_TRIP_ROLE = "active_trip_role"
 
         val LEGACY_SEED_HISTORY_IDS = setOf("h1", "h2", "h3", "h4", "h5", "h6", "h7")
     }
@@ -101,6 +103,27 @@ class SessionStorageManager {
         PlatformStorage.remove(KEY_USER_VEHICLE)
         PlatformStorage.remove(KEY_USER_EMAIL)
         PlatformStorage.remove(KEY_USER_ROLE)
+        clearActiveTripSession()
+    }
+
+    fun saveActiveTripSession(inviteCode: String, role: ParticipantRole) {
+        val clean = inviteCode.trim().uppercase()
+        if (clean.isBlank()) return
+        PlatformStorage.putString(KEY_ACTIVE_TRIP_CODE, clean)
+        PlatformStorage.putString(KEY_ACTIVE_TRIP_ROLE, role.name)
+    }
+
+    fun clearActiveTripSession() {
+        PlatformStorage.remove(KEY_ACTIVE_TRIP_CODE)
+        PlatformStorage.remove(KEY_ACTIVE_TRIP_ROLE)
+    }
+
+    fun loadActiveTripSession(): Pair<String, ParticipantRole>? {
+        val code = PlatformStorage.getString(KEY_ACTIVE_TRIP_CODE).trim()
+        if (code.isBlank()) return null
+        val roleRaw = PlatformStorage.getString(KEY_ACTIVE_TRIP_ROLE, ParticipantRole.MOVING_VEHICLE.name)
+        val role = ParticipantRole.entries.firstOrNull { it.name == roleRaw } ?: ParticipantRole.MOVING_VEHICLE
+        return code to role
     }
 
     fun saveMaxSeparationKm(value: Double) {

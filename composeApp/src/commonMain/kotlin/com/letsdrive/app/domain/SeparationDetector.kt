@@ -82,6 +82,22 @@ object SeparationDetector {
         return (nowEpochSec - updatedEpochSec).toInt().coerceAtLeast(0)
     }
 
+    private const val ORIGIN_STOP_DELIMITER = " || VIA: "
+
+    fun encodeOriginWithOptionalStop(origin: String, extraStop: String?): String {
+        val cleanOrigin = origin.trim()
+        val cleanStop = extraStop?.trim()?.takeIf { it.isNotBlank() } ?: return cleanOrigin
+        return "$cleanOrigin$ORIGIN_STOP_DELIMITER$cleanStop"
+    }
+
+    fun decodeOriginAndOptionalStop(rawOriginField: String): Pair<String, String?> {
+        val idx = rawOriginField.indexOf(ORIGIN_STOP_DELIMITER)
+        if (idx < 0) return rawOriginField.trim() to null
+        val orig = rawOriginField.substring(0, idx).trim()
+        val stop = rawOriginField.substring(idx + ORIGIN_STOP_DELIMITER.length).trim().takeIf { it.isNotBlank() }
+        return orig to stop
+    }
+
     fun computeSimulatedDeviationPoint(
         anchor: LatLng,
         maxDistKm: Double,
@@ -135,6 +151,7 @@ object SeparationDetector {
 
     fun buildTripState(
         tripId: String = "trip-local",
+        tripName: String? = null,
         origin: String,
         destination: String,
         inviteCode: String,
@@ -347,9 +364,11 @@ object SeparationDetector {
         }
 
         val cleanDestName = destination.ifBlank { "Definir destino" }
+        val resolvedTripName = tripName?.trim()?.takeIf { it.isNotBlank() }
+            ?: if (destination.isNotBlank()) "Rota até $destination" else "Nova viagem"
         return Trip(
             id = tripId,
-            name = if (destination.isNotBlank()) "Rota até $destination" else "Nova viagem",
+            name = resolvedTripName,
             inviteCode = inviteCode,
             inviteLink = if (inviteCode.isNotBlank()) "letsdrive://join/${inviteCode.removePrefix("#")}" else "",
             originAddress = origin,

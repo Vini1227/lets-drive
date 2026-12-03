@@ -38,6 +38,7 @@ fun SharedMapScreen(
     isSharingLocation: Boolean,
     isSimulatingSeparation: Boolean,
     focusedParticipantId: String?,
+    focusRequestRevision: Int = 0,
     confirmedMeetingPointName: String? = null,
     isHardwareGpsActive: Boolean = false,
     gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
@@ -61,6 +62,7 @@ fun SharedMapScreen(
             participants = trip.participants,
             isSimulatingSeparation = isSimulatingSeparation,
             focusedParticipantId = focusedParticipantId,
+            focusRequestRevision = focusRequestRevision,
             selectedMeetingPointName = trip.suggestedMeetingPoints.firstOrNull()?.name,
             destinationName = trip.destinationName.substringBefore(",").trim().ifBlank { "Destino" },
             originCoordinates = trip.originCoordinates,
@@ -310,43 +312,49 @@ fun SharedMapScreen(
                 .height(if (isSheetExpanded) 440.dp else 308.dp)
                 .clip(RoundedCornerShape(topStart = 50.dp, topEnd = 50.dp))
                 .background(FigmaDarkBg)
-                .clickable { isSheetExpanded = !isSheetExpanded }
                 .padding(horizontal = 24.dp, vertical = 14.dp)
                 .padding(bottom = 88.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Line 12 (Alça 53px branca)
-            Box(
+            Column(
                 modifier = Modifier
-                    .width(53.dp)
-                    .height(2.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.8f))
-            )
-
-            Spacer(Modifier.height(18.dp))
-
-            // Textos principais idênticos ao frame 1:451
-            Text(
-                text = "Vocês estão indo para",
-                color = FigmaTextWhite,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = trip.destinationName,
-                color = FigmaTextWhite,
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Light
-            )
-            if (!trip.intermediateStopAddress.isNullOrBlank()) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Parada: ${trip.intermediateStopAddress}",
-                    color = FigmaTextWhite.copy(alpha = 0.78f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium
+                    .fillMaxWidth()
+                    .clickable { isSheetExpanded = !isSheetExpanded },
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                // Line 12 (Alça 53px branca)
+                Box(
+                    modifier = Modifier
+                        .width(53.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color.White.copy(alpha = 0.8f))
                 )
+
+                Spacer(Modifier.height(18.dp))
+
+                // Textos principais idênticos ao frame 1:451
+                Text(
+                    text = "Vocês estão indo para",
+                    color = FigmaTextWhite,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = trip.destinationName,
+                    color = FigmaTextWhite,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Light
+                )
+                if (!trip.intermediateStopAddress.isNullOrBlank()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Parada: ${trip.intermediateStopAddress}",
+                        color = FigmaTextWhite.copy(alpha = 0.78f),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             }
 
             Spacer(Modifier.height(14.dp))
@@ -360,6 +368,7 @@ fun SharedMapScreen(
             ) {
                 trip.participants.forEach { p ->
                     val isSep = p.status == ParticipantStatus.SEPARATED
+                    val isFocused = focusedParticipantId == p.id
                     val isStale = p.lastUpdatedSecondsAgo > 60 &&
                         p.role != ParticipantRole.STATIONARY_HOST
                     val freshnessLabel = when {
@@ -373,6 +382,14 @@ fun SharedMapScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(FigmaSheetBg)
+                            .then(
+                                if (isFocused) {
+                                    Modifier.border(1.dp, FigmaNeonCyan, RoundedCornerShape(12.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .clickable { onFocusParticipant(p.id) }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -390,18 +407,27 @@ fun SharedMapScreen(
                                 fontSize = 11.sp
                             )
                         }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(
-                                text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
-                                color = if (isSep) FigmaOrangeLogo else FigmaNeonCyan,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = freshnessLabel,
-                                color = if (isStale) FigmaOrangeLogo else FigmaTextMuted,
-                                fontSize = 10.sp,
-                                fontWeight = if (isStale) FontWeight.Bold else FontWeight.Medium
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
+                                    color = if (isSep) FigmaOrangeLogo else FigmaNeonCyan,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = freshnessLabel,
+                                    color = if (isStale) FigmaOrangeLogo else FigmaTextMuted,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (isStale) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Default.MyLocation,
+                                contentDescription = "Focar em ${p.displayName}",
+                                tint = if (isFocused) FigmaNeonCyan else FigmaTextMuted,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }

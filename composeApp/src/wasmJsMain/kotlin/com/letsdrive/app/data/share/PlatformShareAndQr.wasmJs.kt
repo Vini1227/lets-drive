@@ -30,6 +30,10 @@ actual object PlatformShareAndQr {
         return QrCodeEncoder.extractInviteCode(entered)
     }
 
+    actual fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit) {
+        onFallbackNeeded()
+    }
+
     actual fun consumeInitialInviteCodeFromLaunch(): String? {
         if (launchConsumed) return null
         launchConsumed = true
