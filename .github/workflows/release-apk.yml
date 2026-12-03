@@ -42,7 +42,7 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Mapa corrigido**: camada padrão de ruas nítida (CARTO Voyager + OpenStreetMap), suporte completo a Web (`ktor-client-js`) e auto-enquadramento corrigido.
+            - **Mapa corrigido**: camada padrão de ruas nítida (OpenStreetMap + Esri Rodoviário, sem necessidade de chave API), suporte completo a Web (`ktor-client-js`) e auto-enquadramento corrigido.
             - **Histórico corrigido**: toque no card abre detalhes da viagem com opções claras (*Repetir esta Rota*, *Abrir Mapa Ao Vivo* / *Reentrar na Sala* e *Excluir*), sem abrir viagem vazia na hora.
             - **Ciclo de viagem e busca**: encerrar ou cancelar limpa a viagem ativa corretamente; endereços digitados são geocodificados antes de criar a sala; leitor de QR não entra sozinho em códigos antigos ao cancelar.
           files: lets-drive.apk

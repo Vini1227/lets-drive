@@ -138,7 +138,7 @@ fun InteractiveRoadMapCanvas(
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
     var mapZoom by remember { mutableStateOf(12.2f) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
-    var mapStyle by remember { mutableStateOf(MapBaseStyle.VOYAGER) }
+    var mapStyle by remember { mutableStateOf(MapBaseStyle.OSM_STREETS) }
 
     val tileRevision = MapTileLoader.revision
     val tileZ = mapZoom.roundToInt().coerceIn(3, 18)
@@ -294,7 +294,7 @@ fun InteractiveRoadMapCanvas(
         )
     }
 
-    val isLightBaseMap = mapStyle == MapBaseStyle.VOYAGER || mapStyle == MapBaseStyle.OSM_STANDARD
+    val isLightBaseMap = mapStyle == MapBaseStyle.OSM_STREETS || mapStyle == MapBaseStyle.HIGHWAY_STREETS
     val canvasBackground = if (isLightBaseMap) Color(0xFFE9E5DF) else Color(0xFF040D1A)
     var hasAnyRealTile by remember { mutableStateOf(false) }
 
@@ -347,7 +347,7 @@ fun InteractiveRoadMapCanvas(
             val centerWorldX = lonToMercatorX(cameraLon) * worldScale
             val centerWorldY = latToMercatorY(cameraLat) * worldScale
 
-            // 1. Tiles cartográficos reais (CARTO Voyager / OSM / CARTO Dark Matter)
+            // 1. Tiles cartográficos reais (OpenStreetMap / Esri World Street / Esri Dark Gray)
             val bounds = tileBounds
             var drawnAnyTile = false
             if (canvasTileRevision >= 0 && tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
@@ -896,7 +896,7 @@ fun InteractiveRoadMapCanvas(
                         text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
                             "Grade Offline"
                         } else {
-                            "${mapStyle.label} • © OSM / CARTO"
+                            "${mapStyle.label} • © OpenStreetMap"
                         },
                         color = Color.White.copy(alpha = 0.78f),
                         fontSize = 9.sp,

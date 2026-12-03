@@ -24,9 +24,9 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 enum class MapBaseStyle(val label: String) {
-    VOYAGER("Mapa de Ruas"),
-    OSM_STANDARD("OpenStreetMap"),
-    DARK_MATTER("Mapa Escuro"),
+    OSM_STREETS("Mapa de Ruas"),
+    HIGHWAY_STREETS("Mapa Rodoviário"),
+    DARK_GRAY("Mapa Escuro"),
     GRID_ONLY("Grade Offline")
 }
 
@@ -45,7 +45,7 @@ data class ResolvedTileBitmap(
 )
 
 /**
- * Carregador assíncrono de raster tiles Web Mercator (CARTO Dark Matter / Voyager com fallback OSM)
+ * Carregador assíncrono de raster tiles Web Mercator (OpenStreetMap / Esri World Street e Dark Gray)
  * com cache em memória LRU simples e fallback de tile-pai durante carregamento progressivo.
  */
 object MapTileLoader {
@@ -192,24 +192,18 @@ object MapTileLoader {
     }
 
     private fun buildCandidateUrls(coord: TileCoord): List<String> {
-        val sub = when ((coord.x + coord.y) and 3) {
-            0 -> "a"
-            1 -> "b"
-            2 -> "c"
-            else -> "d"
-        }
         return when (coord.style) {
-            MapBaseStyle.VOYAGER -> listOf(
-                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png",
+            MapBaseStyle.OSM_STREETS -> listOf(
+                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png",
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+            )
+            MapBaseStyle.HIGHWAY_STREETS -> listOf(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
                 "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
             )
-            MapBaseStyle.OSM_STANDARD -> listOf(
-                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png",
-                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png"
-            )
-            MapBaseStyle.DARK_MATTER -> listOf(
-                "https://$sub.basemaps.cartocdn.com/dark_all/${coord.z}/${coord.x}/${coord.y}.png",
-                "https://$sub.basemaps.cartocdn.com/rastertiles/voyager/${coord.z}/${coord.x}/${coord.y}.png"
+            MapBaseStyle.DARK_GRAY -> listOf(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
+                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
             )
             MapBaseStyle.GRID_ONLY -> emptyList()
         }
