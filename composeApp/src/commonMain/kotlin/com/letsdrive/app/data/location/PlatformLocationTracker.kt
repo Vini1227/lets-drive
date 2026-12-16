@@ -19,16 +19,18 @@ data class LocationSample(
     val speedKmh: Int = 0,
     val accuracyMeters: Float = 0f,
     val isHardwareGps: Boolean = false,
-    val status: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES
+    val status: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
+    val bearingDegrees: Float? = null
 )
 
 /**
  * Rastreador de localização multiplataforma:
- * - Android (`androidMain`): `LocationManager` nativo (`GPS_PROVIDER` / `NETWORK_PROVIDER`).
- * - iOS (`iosMain`): `CLLocationManager` nativo do `CoreLocation`.
+ * - Android (`androidMain`): `LocationManager` nativo (`GPS_PROVIDER` / `NETWORK_PROVIDER`) + `ForegroundService`.
+ * - iOS (`iosMain`): `CLLocationManager` nativo do `CoreLocation` com suporte a background.
  * - Web (`wasmJsMain`): `navigator.geolocation.watchPosition` do navegador.
  */
 expect class PlatformLocationTracker() {
     fun observeLocationUpdates(intervalMs: Long = 2500L): Flow<LocationSample>
     fun requestPermission()
+    fun setBackgroundTrackingEnabled(enabled: Boolean, tripTitle: String = "")
 }

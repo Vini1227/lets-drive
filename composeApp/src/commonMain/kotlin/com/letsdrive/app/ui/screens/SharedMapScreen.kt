@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -23,8 +24,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GpsSignalStatus
+import com.letsdrive.app.model.ConvoyQuickStatus
+import com.letsdrive.app.model.LatLng
+import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
+import com.letsdrive.app.model.SeparationReason
 import com.letsdrive.app.model.Trip
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.components.InteractiveRoadMapCanvas
@@ -38,24 +43,44 @@ fun SharedMapScreen(
     trip: Trip,
     isSharingLocation: Boolean,
     isSimulatingSeparation: Boolean,
+    isDemoModeEnabled: Boolean = false,
     focusedParticipantId: String?,
     focusRequestRevision: Int = 0,
     confirmedMeetingPointName: String? = null,
     isHardwareGpsActive: Boolean = false,
     gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
     isCurrentUserHost: Boolean = true,
+    isLoadingMeetingPoints: Boolean = false,
+    isPickingMeetingPointOnMap: Boolean = false,
     onFocusParticipant: (String) -> Unit,
     onToggleSimulateSeparation: () -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
     onRequestLocationPermission: () -> Unit = {},
+    onRequestMeetingPoints: () -> Unit = {},
+    onStartPickingMeetingPointOnMap: () -> Unit = {},
+    onCancelPickingMeetingPointOnMap: () -> Unit = {},
+    onPickMeetingPointOnMap: (LatLng) -> Unit = {},
+    onConfirmMeetingPointOption: (MeetingPointSuggestion) -> Unit = {},
     onConfirmMeetingPoint: (String) -> Unit = {},
+    onClearMeetingPoint: () -> Unit = {},
+    onNavigateExternal: (LatLng, String) -> Unit = { _, _ -> },
+    onSendQuickStatus: (ConvoyQuickStatus) -> Unit = {},
     onCompleteTrip: () -> Unit = {},
     onCancelTrip: () -> Unit = {},
     onShareInvite: () -> Unit = {},
     onNavigateMenu: (AppScreen) -> Unit
 ) {
     var isSheetExpanded by remember { mutableStateOf(false) }
+    var showQuickSignalBar by remember { mutableStateOf(false) }
     var showMeetingPointModal by remember { mutableStateOf(false) }
+    var selectedMeetingPointIdInModal by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(trip.suggestedMeetingPoints) {
+        val currentId = selectedMeetingPointIdInModal
+        if (currentId == null || trip.suggestedMeetingPoints.none { it.id == currentId }) {
+            selectedMeetingPointIdInModal = trip.suggestedMeetingPoints.firstOrNull()?.id
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         InteractiveRoadMapCanvas(
@@ -72,6 +97,14 @@ fun SharedMapScreen(
             routeGeometry = trip.routeGeometry,
             maxSeparationDistanceKm = trip.maxSeparationDistanceKm,
             meetingPointCoordinates = trip.suggestedMeetingPoints.firstOrNull()?.coordinates,
+            deviationRoutesByParticipant = trip.deviationRoutesByParticipant,
+            alternativeMeetingPoints = trip.suggestedMeetingPoints,
+            isPickingLocationOnMap = isPickingMeetingPointOnMap,
+            onMapLocationPicked = { pickedCoords ->
+                onPickMeetingPointOnMap(pickedCoords)
+                selectedMeetingPointIdInModal = "mp-custom"
+                showMeetingPointModal = true
+            },
             onSelectParticipant = { id ->
                 onFocusParticipant(id)
                 isSheetExpanded = true
@@ -155,33 +188,110 @@ fun SharedMapScreen(
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                }
 
-                FilterChip(
-                    selected = isSimulatingSeparation,
-                    onClick = onToggleSimulateSeparation,
-                    label = {
-                        Text(
-                            text = if (isSimulatingSeparation) "Em Desvio" else "Simular",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    },
-                    leadingIcon = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(FigmaDarkBg.copy(alpha = 0.88f))
+                            .border(
+                                1.dp,
+                                if (confirmedMeetingPointName != null) FigmaTealPrimary else Color.White.copy(alpha = 0.2f),
+                                RoundedCornerShape(20.dp)
+                            )
+                            .clickable {
+                                onRequestMeetingPoints()
+                                showMeetingPointModal = true
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.Radar,
-                            contentDescription = null,
+                            imageVector = Icons.Default.WhereToVote,
+                            contentDescription = "Propor Ponto de Reencontro",
+                            tint = FigmaTealPrimary,
                             modifier = Modifier.size(15.dp)
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = FigmaDarkBg.copy(alpha = 0.88f),
-                        labelColor = FigmaTextWhite,
-                        selectedContainerColor = FigmaOrangeLogo.copy(alpha = 0.28f),
-                        selectedLabelColor = FigmaOrangeLogo,
-                        selectedLeadingIconColor = FigmaOrangeLogo
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Reencontro",
+                            color = FigmaTextWhite,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (isDemoModeEnabled || isSimulatingSeparation) {
+                    FilterChip(
+                        selected = isSimulatingSeparation,
+                        onClick = onToggleSimulateSeparation,
+                        label = {
+                            Text(
+                                text = if (isSimulatingSeparation) "Em Desvio" else "Simular",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Radar,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = FigmaDarkBg.copy(alpha = 0.88f),
+                            labelColor = FigmaTextWhite,
+                            selectedContainerColor = FigmaOrangeLogo.copy(alpha = 0.28f),
+                            selectedLabelColor = FigmaOrangeLogo,
+                            selectedLeadingIconColor = FigmaOrangeLogo
+                        )
                     )
-                )
+                }
+            }
+
+            AnimatedVisibility(visible = isPickingMeetingPointOnMap) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF062620).copy(alpha = 0.95f))
+                        .border(1.dp, FigmaTealPrimary, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TouchApp,
+                            contentDescription = null,
+                            tint = FigmaNeonCyan,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "Toque no mapa para definir o Ponto de Reencontro",
+                            color = FigmaTextWhite,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Text(
+                        text = "Cancelar",
+                        color = FigmaOrangeLogo,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onCancelPickingMeetingPointOnMap() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
 
             // Só exibe banner de GPS quando realmente negado ou desativado
@@ -224,6 +334,7 @@ fun SharedMapScreen(
             }
 
             AnimatedVisibility(visible = confirmedMeetingPointName != null) {
+                val activeMp = trip.suggestedMeetingPoints.firstOrNull()
                 if (confirmedMeetingPointName != null) {
                     Row(
                         modifier = Modifier
@@ -232,32 +343,183 @@ fun SharedMapScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .background(FigmaDarkBg.copy(alpha = 0.92f))
                             .border(1.dp, FigmaTealPrimary, RoundedCornerShape(12.dp))
-                            .clickable { showMeetingPointModal = true }
+                            .clickable {
+                                onRequestMeetingPoints()
+                                showMeetingPointModal = true
+                            }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WhereToVote,
+                                contentDescription = null,
+                                tint = FigmaTealPrimary,
+                                modifier = Modifier.size(17.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Reencontro: $confirmedMeetingPointName",
+                                color = FigmaTextWhite,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (activeMp != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(FigmaTealPrimary.copy(alpha = 0.2f))
+                                    .clickable {
+                                        onNavigateExternal(activeMp.coordinates, activeMp.name)
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = "Navegar",
+                                    tint = FigmaNeonCyan,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Ir",
+                                    color = FigmaNeonCyan,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val allArrivedAtDestination = trip.movingParticipantsCount > 0 &&
+                trip.arrivedAtDestinationCount >= trip.movingParticipantsCount
+
+            AnimatedVisibility(visible = allArrivedAtDestination) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF062620).copy(alpha = 0.95f))
+                        .border(1.2.dp, FigmaMintLogo, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Default.WhereToVote,
+                            imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = FigmaTealPrimary,
-                            modifier = Modifier.size(17.dp)
+                            tint = FigmaMintLogo,
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Reencontro: $confirmedMeetingPointName",
+                            text = "Todo o comboio chegou ao destino!",
                             color = FigmaTextWhite,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Button(
+                        onClick = onCompleteTrip,
+                        colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(32.dp)
+                    ) {
+                        Text(
+                            text = "Concluir",
+                            color = Color.White,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            AnimatedVisibility(visible = trip.activeSeparationAlert != null) {
-                val alert = trip.activeSeparationAlert
+            val latestGroupSignal = trip.activeConvoySignals.firstOrNull { !it.isFromCurrentUser }
+                ?: trip.activeConvoySignals.firstOrNull()
+            AnimatedVisibility(visible = !allArrivedAtDestination && latestGroupSignal != null) {
+                if (latestGroupSignal != null) {
+                    val isArrivalSignal = latestGroupSignal.status.isArrival
+                    val accent = if (isArrivalSignal) FigmaMintLogo else Color(0xFFFBBF24)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(FigmaDarkBg.copy(alpha = 0.92f))
+                            .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                            .clickable { onFocusParticipant(latestGroupSignal.participantId) }
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isArrivalSignal) Icons.Default.Flag else Icons.Default.Campaign,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "${latestGroupSignal.participantName} • ${latestGroupSignal.status.badgeText}",
+                                color = FigmaTextWhite,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = "Focar",
+                            color = accent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            val alerts = trip.separationAlerts.ifEmpty { listOfNotNull(trip.activeSeparationAlert) }
+            AnimatedVisibility(visible = alerts.isNotEmpty()) {
+                val alert = alerts.firstOrNull()
                 if (alert != null) {
+                    val alertTitle = when {
+                        alerts.size > 1 -> "${alerts.size} VEÍCULOS SEPARADOS"
+                        alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE -> "FORA DA ROTA (${alert.offRouteMeters} m)"
+                        else -> "AFASTAMENTO (> ${alert.configuredThresholdKm} km)"
+                    }
+                    val alertSummary = if (alerts.size > 1) {
+                        alerts.joinToString(", ") { it.separatedParticipantName } + " precisam reagrupar."
+                    } else if (alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE) {
+                        "${alert.separatedParticipantName} pegou um desvio diferente da rota."
+                    } else {
+                        "${alert.separatedParticipantName} se afastou do grupo."
+                    }
+                    val rightMetric = if (alerts.size == 1 && alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE) {
+                        "${alert.offRouteMeters} m"
+                    } else {
+                        "${alert.currentDistanceKm} km"
+                    }
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF1F1209).copy(alpha = 0.96f)),
                         shape = RoundedCornerShape(14.dp),
@@ -281,14 +543,14 @@ fun SharedMapScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = "AFASTAMENTO (> ${alert.configuredThresholdKm} km)",
+                                        text = alertTitle,
                                         color = FigmaOrangeLogo,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                                 Text(
-                                    text = "${alert.currentDistanceKm} km",
+                                    text = rightMetric,
                                     color = FigmaTextWhite,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -296,20 +558,23 @@ fun SharedMapScreen(
                             }
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "${alert.separatedParticipantName} se afastou do grupo.",
+                                text = alertSummary,
                                 color = FigmaTextWhite,
                                 fontSize = 12.sp
                             )
                             Spacer(Modifier.height(8.dp))
                             Button(
-                                onClick = { showMeetingPointModal = true },
+                                onClick = {
+                                    onRequestMeetingPoints()
+                                    showMeetingPointModal = true
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth().height(36.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "Ver Ponto de Reencontro Sugerido",
+                                    text = "Ver Pontos de Reencontro Seguros",
                                     color = Color.White,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
@@ -369,12 +634,30 @@ fun SharedMapScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val selfParticipant = trip.participants.firstOrNull { it.isCurrentUser }
+                        val isSelfStale = selfParticipant != null &&
+                            selfParticipant.role != ParticipantRole.STATIONARY_HOST &&
+                            selfParticipant.lastUpdatedSecondsAgo > 60
                         val metaLine = buildList {
                             add("${trip.participants.size} na sala")
+                            if (selfParticipant != null && selfParticipant.role != ParticipantRole.STATIONARY_HOST) {
+                                if (selfParticipant.distanceToDestinationKm > 0.0) {
+                                    add("${selfParticipant.distanceToDestinationKm} km")
+                                }
+                                if (selfParticipant.etaMinutes > 0) {
+                                    add("${selfParticipant.etaMinutes} min")
+                                }
+                            }
                             if (!trip.intermediateStopAddress.isNullOrBlank()) {
                                 add("Parada: ${trip.intermediateStopAddress.substringBefore(",")}")
                             }
-                            add(if (isHardwareGpsActive) "GPS ativo" else "Sincronizado")
+                            add(
+                                when {
+                                    isSelfStale -> "GPS sem sinal"
+                                    isHardwareGpsActive -> "GPS ativo"
+                                    else -> "Sincronizado"
+                                }
+                            )
                         }.joinToString(" • ")
                         Text(
                             text = metaLine,
@@ -385,26 +668,123 @@ fun SharedMapScreen(
                         )
                     }
 
+                    val headerSelf = trip.participants.firstOrNull { it.isCurrentUser }
+                    val ownQuickSignal = headerSelf?.quickStatus?.takeIf { it != ConvoyQuickStatus.ON_THE_WAY }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(FigmaSheetBg)
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = if (isSheetExpanded) "Minimizar" else "Grupo",
-                            color = FigmaNeonCyan,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Icon(
-                            imageVector = if (isSheetExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                            contentDescription = null,
-                            tint = FigmaNeonCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
+                        if (headerSelf?.role != ParticipantRole.STATIONARY_HOST) {
+                            val hasOwnSignal = ownQuickSignal != null
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (showQuickSignalBar || hasOwnSignal) {
+                                            Color(0xFFFBBF24).copy(alpha = 0.18f)
+                                        } else {
+                                            FigmaSheetBg
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (hasOwnSignal) Color(0xFFFBBF24).copy(alpha = 0.7f) else Color.Transparent,
+                                        RoundedCornerShape(10.dp)
+                                    )
+                                    .clickable { showQuickSignalBar = !showQuickSignalBar }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Campaign,
+                                    contentDescription = "Avisar grupo",
+                                    tint = if (hasOwnSignal || showQuickSignalBar) Color(0xFFFBBF24) else FigmaTextLightGray,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = ownQuickSignal?.shortActionLabel ?: "Avisar",
+                                    color = if (hasOwnSignal || showQuickSignalBar) Color(0xFFFBBF24) else FigmaTextWhite,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(FigmaSheetBg)
+                                .clickable { isSheetExpanded = !isSheetExpanded }
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = if (isSheetExpanded) "Minimizar" else "Grupo",
+                                color = FigmaNeonCyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (isSheetExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
+                                contentDescription = null,
+                                tint = FigmaNeonCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showQuickSignalBar) {
+                val quickOptions = listOf(
+                    ConvoyQuickStatus.FUEL_STOP,
+                    ConvoyQuickStatus.TRAFFIC_SLOW,
+                    ConvoyQuickStatus.NEED_STOP,
+                    ConvoyQuickStatus.WAITING_AT_POINT,
+                    ConvoyQuickStatus.ON_THE_WAY
+                )
+                val activeOwnStatus = trip.participants.firstOrNull { it.isCurrentUser }?.quickStatus
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickOptions.forEach { option ->
+                        val isSelected = activeOwnStatus == option
+                        val chipColor = when {
+                            option == ConvoyQuickStatus.ON_THE_WAY -> FigmaTealPrimary
+                            option.isArrival -> FigmaMintLogo
+                            else -> Color(0xFFFBBF24)
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSelected) chipColor.copy(alpha = 0.24f) else FigmaSheetBg
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSelected) chipColor else chipColor.copy(alpha = 0.45f),
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    onSendQuickStatus(option)
+                                    showQuickSignalBar = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                text = option.shortActionLabel,
+                                color = if (isSelected) chipColor else FigmaTextWhite,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -491,6 +871,42 @@ fun SharedMapScreen(
 
                     Spacer(Modifier.height(4.dp))
 
+                    val navTargetMp = if (confirmedMeetingPointName != null) {
+                        trip.suggestedMeetingPoints.firstOrNull()
+                    } else {
+                        null
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (navTargetMp != null) {
+                                onNavigateExternal(navTargetMp.coordinates, navTargetMp.name)
+                            } else {
+                                onNavigateExternal(trip.destinationCoordinates, trip.destinationName)
+                            }
+                        },
+                        border = androidx.compose.foundation.BorderStroke(1.dp, FigmaNeonCyan.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = null,
+                            tint = FigmaNeonCyan,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (navTargetMp != null) {
+                                "Navegar ao Reencontro (Maps / Waze)"
+                            } else {
+                                "Navegar ao Destino (Maps / Waze)"
+                            },
+                            color = FigmaNeonCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -532,36 +948,122 @@ fun SharedMapScreen(
         }
 
         if (showMeetingPointModal) {
-            val mp = trip.suggestedMeetingPoints.firstOrNull()
-            if (mp != null) {
-                AlertDialog(
-                    onDismissRequest = { showMeetingPointModal = false },
-                    containerColor = FigmaSheetBg,
-                    title = {
+            val suggestions = trip.suggestedMeetingPoints
+            val selectedMp = suggestions.firstOrNull { it.id == selectedMeetingPointIdInModal }
+                ?: suggestions.firstOrNull()
+            AlertDialog(
+                onDismissRequest = { showMeetingPointModal = false },
+                containerColor = FigmaSheetBg,
+                title = {
+                    Column {
                         Text(
-                            text = mp.name,
+                            text = selectedMp?.name ?: "Pontos de Reencontro",
                             color = FigmaTextWhite,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         )
-                    },
-                    text = {
-                        Column {
-                            Text(mp.address, color = FigmaTextMuted, fontSize = 12.sp)
-                            Spacer(Modifier.height(10.dp))
+                        if (selectedMp != null) {
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = mp.aiAdvisoryNote,
-                                color = FigmaTextWhite,
-                                fontSize = 13.sp,
-                                lineHeight = 18.sp
+                                text = selectedMp.categoryLabel,
+                                color = FigmaNeonCyan,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
                             )
-                            Spacer(Modifier.height(12.dp))
-                            mp.participantEtas.forEach { eta ->
+                        }
+                    }
+                },
+                text = {
+                    Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                        if (isLoadingMeetingPoints) {
+                            LinearProgressIndicator(
+                                color = FigmaTealPrimary,
+                                trackColor = FigmaDarkBg,
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                            )
+                        }
+                        if (suggestions.size > 1) {
+                            Text(
+                                text = "Locais seguros à frente na rota (${suggestions.size} opções):",
+                                color = FigmaTextLightGray,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            suggestions.forEach { option ->
+                                val isSelected = option.id == selectedMp?.id
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(bottom = 6.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(
+                                            if (isSelected) FigmaTealPrimary.copy(alpha = 0.22f)
+                                            else FigmaDarkBg.copy(alpha = 0.7f)
+                                        )
+                                        .border(
+                                            1.dp,
+                                            if (isSelected) FigmaTealPrimary else Color.White.copy(alpha = 0.12f),
+                                            RoundedCornerShape(10.dp)
+                                        )
+                                        .clickable { selectedMeetingPointIdInModal = option.id }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                        Text(
+                                            text = option.name,
+                                            color = FigmaTextWhite,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${option.categoryLabel} • ${option.address}",
+                                            color = FigmaTextMuted,
+                                            fontSize = 10.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.CheckCircle,
+                                            contentDescription = "Selecionado",
+                                            tint = FigmaTealPrimary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                        }
+
+                        if (selectedMp != null) {
+                            Text(selectedMp.address, color = FigmaTextMuted, fontSize = 12.sp)
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = selectedMp.aiAdvisoryNote,
+                                color = FigmaTextWhite,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp
+                            )
+                            Spacer(Modifier.height(10.dp))
+                            selectedMp.participantEtas.forEach { eta ->
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(eta.participantName, color = FigmaTextLightGray, fontSize = 12.sp)
+                                    Text(
+                                        text = eta.participantName,
+                                        color = FigmaTextLightGray,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.weight(1f).padding(end = 6.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     Text(
                                         text = if (eta.etaMinutes == 0) "Já no destino" else "${eta.distanceKm} km • ${eta.etaMinutes} min",
                                         color = FigmaTealPrimary,
@@ -570,21 +1072,92 @@ fun SharedMapScreen(
                                     )
                                 }
                             }
+                        } else {
+                            Text(
+                                text = "Buscando pontos seguros ao longo da rota...",
+                                color = FigmaTextMuted,
+                                fontSize = 12.sp
+                            )
                         }
-                    },
-                    confirmButton = {
-                        Button(
+
+                        Spacer(Modifier.height(10.dp))
+
+                        OutlinedButton(
                             onClick = {
-                                onConfirmMeetingPoint(mp.name)
                                 showMeetingPointModal = false
+                                onStartPickingMeetingPointOnMap()
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("Confirmar Ponto no Mapa", color = Color.White)
+                            Icon(
+                                imageVector = Icons.Default.AddLocationAlt,
+                                contentDescription = null,
+                                tint = FigmaNeonCyan,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Escolher Outro Local no Mapa", color = FigmaTextWhite, fontSize = 12.sp)
+                        }
+
+                        if (confirmedMeetingPointName != null) {
+                            Spacer(Modifier.height(6.dp))
+                            TextButton(
+                                onClick = {
+                                    onClearMeetingPoint()
+                                    showMeetingPointModal = false
+                                },
+                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                            ) {
+                                Text("Remover Ponto Confirmado", color = FigmaDangerRed, fontSize = 12.sp)
+                            }
                         }
                     }
-                )
-            }
+                },
+                confirmButton = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (selectedMp != null) {
+                            Button(
+                                onClick = {
+                                    onConfirmMeetingPointOption(selectedMp)
+                                    showMeetingPointModal = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Confirmar p/ Grupo", color = Color.White, fontWeight = FontWeight.Bold)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    onNavigateExternal(selectedMp.coordinates, selectedMp.name)
+                                },
+                                border = androidx.compose.foundation.BorderStroke(1.dp, FigmaNeonCyan),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = null,
+                                    tint = FigmaNeonCyan,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Navegar (Maps / Waze)", color = FigmaNeonCyan, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            TextButton(
+                                onClick = { showMeetingPointModal = false },
+                                modifier = Modifier.align(Alignment.End)
+                            ) {
+                                Text("Fechar", color = FigmaTextMuted)
+                            }
+                        }
+                    }
+                }
+            )
         }
     }
 }

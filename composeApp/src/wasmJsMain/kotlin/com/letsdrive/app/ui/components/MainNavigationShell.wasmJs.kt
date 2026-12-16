@@ -489,8 +489,30 @@ actual fun MainNavigationShell(
     }
 }
 
+private fun jsAcquireScreenWakeLock(): Unit = js(
+    "(() => { try { if (typeof navigator !== 'undefined' && navigator.wakeLock && navigator.wakeLock.request) { navigator.wakeLock.request('screen').then(function(sentinel) { window.__ldWakeLock = sentinel; }).catch(function(){}); } } catch (e) {} })()"
+)
+
+private fun jsReleaseScreenWakeLock(): Unit = js(
+    "(() => { try { if (window.__ldWakeLock && window.__ldWakeLock.release) { window.__ldWakeLock.release().catch(function(){}); window.__ldWakeLock = null; } } catch (e) {} })()"
+)
+
 @Composable
 actual fun BindPlatformBackHandler(
     enabled: Boolean,
     onBack: () -> Unit
 ) = Unit
+
+@Composable
+actual fun BindKeepScreenOn(enabled: Boolean) {
+    DisposableEffect(enabled) {
+        if (enabled) {
+            jsAcquireScreenWakeLock()
+        } else {
+            jsReleaseScreenWakeLock()
+        }
+        onDispose {
+            jsReleaseScreenWakeLock()
+        }
+    }
+}

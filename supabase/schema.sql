@@ -286,6 +286,28 @@ begin
 end;
 $$;
 
+-- 6c. RPC segura para limpar o Ponto de Reencontro selecionado na viagem
+create or replace function public.clear_trip_meeting_point(p_trip_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+    if auth.uid() is null then
+        raise exception 'AUTH_REQUIRED';
+    end if;
+
+    if not public.is_trip_member(p_trip_id) then
+        raise exception 'FORBIDDEN';
+    end if;
+
+    update public.trips
+       set selected_meeting_point_id = null
+     where id = p_trip_id;
+end;
+$$;
+
 -- 7. Função Geoespacial: Verifica quais participantes em movimento ultrapassaram o max_separation_meters
 create or replace function public.check_trip_separation(p_trip_id uuid, p_leader_participant_id uuid)
 returns table (
@@ -326,6 +348,28 @@ alter table public.trips replica identity full;
 alter table public.participants replica identity full;
 alter table public.participant_locations replica identity full;
 alter table public.meeting_points replica identity full;
+
+-- 4c. Tabela opcional de histórico de avisos rápidos do comboio (abastecimento, trânsito, paradas e chegadas)
+create table if not exists public.trip_quick_signals (
+    id uuid primary key default gen_random_uuid(),
+    trip_id uuid not null references public.trips(id) on delete cascade,
+    participant_id uuid not null references public.participants(id) on delete cascade,
+    sender_name text not null,
+    signal_type text not null,
+    created_at timestamptz not null default now()
+);
+
+alter table public.trip_quick_signals replica identity full;
+
+do $$
+begin
+    if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'trip_quick_signals'
+    ) then
+        alter publication supabase_realtime add table public.trip_quick_signals;
+    end if;
+end $$;
 
 do $$
 begin
@@ -382,6 +426,10 @@ create policy "trips_update"
     on public.trips for update
     using (creator_id = auth.uid())
     with check (creator_id = auth.uid());
+
+create policy "trips_delete"
+    on public.trips for delete
+    using (creator_id = auth.uid());
 
 drop policy if exists "Permitir leitura pública ou autenticada de participantes" on public.participants;
 drop policy if exists "Permitir inserção de participantes" on public.participants;
@@ -469,3 +517,21 @@ create policy "profiles_rw"
     on public.user_profiles for all
     using (user_id = auth.uid())
     with check (user_id = auth.uid());
+
+alter table public.trip_quick_signals enable row level security;
+
+drop policy if exists "trip_quick_signals_select" on public.trip_quick_signals;
+drop policy if exists "trip_quick_signals_insert" on public.trip_quick_signals;
+
+create policy "trip_quick_signals_select"
+    on public.trip_quick_signals for select
+    using (public.is_trip_member(trip_id));
+
+create policy "trip_quick_signals_insert"
+    on public.trip_quick_signals for insert
+    with check (
+        public.is_trip_member(trip_id)
+        and participant_id in (
+            select p.id from public.participants p where p.user_id = auth.uid()
+        )
+    );

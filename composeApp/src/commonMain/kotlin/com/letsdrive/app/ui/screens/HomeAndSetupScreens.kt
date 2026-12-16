@@ -644,6 +644,15 @@ fun JoinCodeScreen(
                         placeholder = { Text("Ex: letsdrive://join/AB12CD34", fontSize = 12.sp) },
                         maxLines = 3,
                         shape = RoundedCornerShape(8.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = FigmaTealPrimary,
+                            unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedPlaceholderColor = Color.White.copy(alpha = 0.45f),
+                            unfocusedPlaceholderColor = Color.White.copy(alpha = 0.45f),
+                            cursorColor = FigmaTealPrimary
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     )
                     if (extractedPreview != null) {
@@ -1232,8 +1241,8 @@ fun ConfirmRouteScreen(
                 Slider(
                     value = maxDistanceKm,
                     onValueChange = { maxDistanceKm = it },
-                    valueRange = 0.5f..10.0f,
-                    steps = 18,
+                    valueRange = 0.5f..15.0f,
+                    steps = 28,
                     colors = SliderDefaults.colors(
                         thumbColor = FigmaTealPrimary,
                         activeTrackColor = FigmaTealPrimary

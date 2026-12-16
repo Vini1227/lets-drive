@@ -42,9 +42,10 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Mapa corrigido**: camada padrão de ruas nítida (OpenStreetMap + Esri Rodoviário, sem necessidade de chave API), suporte completo a Web (`ktor-client-js`) e auto-enquadramento corrigido.
-            - **Histórico corrigido**: toque no card abre detalhes da viagem com opções claras (*Repetir esta Rota*, *Abrir Mapa Ao Vivo* / *Reentrar na Sala* e *Excluir*), sem abrir viagem vazia na hora.
-            - **Ciclo de viagem e busca**: encerrar ou cancelar limpa a viagem ativa corretamente; endereços digitados são geocodificados antes de criar a sala; leitor de QR não entra sozinho em códigos antigos ao cancelar.
+            - **Reencontro real**: cálculo de ponto intermediário na rota, seleção manual tocando no mapa e abertura direta no Waze ou Google Maps.
+            - **Pronto para a estrada**: rastreamento GPS em segundo plano (Android/iOS), tela ativa durante a viagem, marcador direcional (bússola), modo *Seguir* e ETA dinâmico com alerta de sinal desatualizado.
+            - **Avisos de comboio e geofencing**: comunicados rápidos em 1 toque (Abastecer, Parada, Pneu/Pane, Aguardando no ponto) e detecção automática de chegada ao ponto de encontro/destino.
+            - **Polimento multiplataforma**: cache offline de blocos do mapa em disco, leitor de QR Code nativo no Android (ML Kit pré-aquecido) e iOS (`AVFoundation`), saída suave mantendo o histórico e exclusão persistente de viagens.
           files: lets-drive.apk
           draft: false
           prerelease: false

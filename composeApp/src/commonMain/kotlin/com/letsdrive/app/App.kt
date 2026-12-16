@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.state.TripStateHolder
+import com.letsdrive.app.ui.components.BindKeepScreenOn
 import com.letsdrive.app.ui.components.BindPlatformBackHandler
 import com.letsdrive.app.ui.components.MainNavigationShell
 import com.letsdrive.app.ui.screens.*
@@ -29,6 +30,10 @@ fun App() {
         BindPlatformBackHandler(
             enabled = uiState.currentScreen != AppScreen.WELCOME && uiState.currentScreen != AppScreen.HOME,
             onBack = { stateHolder.handleBackPress() }
+        )
+
+        BindKeepScreenOn(
+            enabled = uiState.currentScreen == AppScreen.SHARED_MAP && uiState.currentTrip.inviteCode.isNotBlank()
         )
 
         Surface(
@@ -158,17 +163,37 @@ fun App() {
                         trip = uiState.currentTrip,
                         isSharingLocation = uiState.isSharingLocation,
                         isSimulatingSeparation = uiState.isSimulatingSeparation,
+                        isDemoModeEnabled = uiState.isDemoModeEnabled,
                         focusedParticipantId = uiState.focusedParticipantId,
                         focusRequestRevision = uiState.focusRequestRevision,
                         confirmedMeetingPointName = uiState.confirmedMeetingPointName,
                         isHardwareGpsActive = uiState.isHardwareGpsActive,
                         gpsStatus = uiState.gpsStatus,
                         isCurrentUserHost = uiState.isCurrentUserTripHost,
+                        isLoadingMeetingPoints = uiState.isLoadingMeetingPoints,
+                        isPickingMeetingPointOnMap = uiState.isPickingMeetingPointOnMap,
                         onFocusParticipant = { id -> stateHolder.focusParticipant(id) },
                         onToggleSimulateSeparation = { stateHolder.toggleRouteSeparationSimulation() },
                         onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
                         onRequestLocationPermission = { stateHolder.requestLocationPermission() },
-                        onConfirmMeetingPoint = { mpName -> stateHolder.confirmMeetingPoint(mpName) },
+                        onRequestMeetingPoints = { stateHolder.requestMeetingPointSuggestions() },
+                        onStartPickingMeetingPointOnMap = { stateHolder.startPickingMeetingPointOnMap() },
+                        onCancelPickingMeetingPointOnMap = { stateHolder.cancelPickingMeetingPointOnMap() },
+                        onPickMeetingPointOnMap = { coords -> stateHolder.selectCustomMeetingPointOnMap(coords) },
+                        onConfirmMeetingPointOption = { option ->
+                            stateHolder.confirmMeetingPoint(
+                                meetingPointName = option.name,
+                                meetingPointAddress = option.address,
+                                meetingPointCoords = option.coordinates
+                            )
+                        },
+                        onClearMeetingPoint = { stateHolder.clearConfirmedMeetingPoint() },
+                        onNavigateExternal = { coords, label ->
+                            stateHolder.openExternalNavigationTo(coords, label)
+                        },
+                        onSendQuickStatus = { status ->
+                            stateHolder.sendQuickConvoyStatus(status)
+                        },
                         onCompleteTrip = { stateHolder.completeCurrentTrip() },
                         onCancelTrip = { stateHolder.cancelCurrentTrip() },
                         onShareInvite = { stateHolder.shareCurrentTripInvite() },
@@ -244,9 +269,11 @@ fun App() {
                                     supabaseProjectUrl = uiState.supabaseProjectUrl,
                                     isCurrentUserHost = uiState.isCurrentUserTripHost,
                                     hasActiveRemoteTrip = uiState.currentTrip.inviteCode.isNotBlank() && uiState.isSupabaseConnected,
+                                    isDemoModeEnabled = uiState.isDemoModeEnabled,
                                     onUpdateMaxDistance = { stateHolder.updateMaxSeparationThreshold(it) },
                                     onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
                                     onToggleNotifications = { stateHolder.toggleNotifications(it) },
+                                    onToggleDemoMode = { stateHolder.toggleDemoMode(it) },
                                     onTestNotification = { stateHolder.sendTestSeparationNotification() },
                                     onUpdateSupabaseCredentials = { url, key -> stateHolder.updateSupabaseCredentials(url, key) },
                                     onLogoutClick = { stateHolder.logoutUser() },

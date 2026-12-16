@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -35,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GeoSpatialCalculator
 import com.letsdrive.app.model.LatLng
+import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
@@ -82,6 +85,26 @@ private fun projectToScreen(
     )
 }
 
+internal fun screenToLatLng(
+    screenOffset: Offset,
+    cameraLat: Double,
+    cameraLon: Double,
+    zoom: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    density: Float
+): LatLng {
+    val worldScale = 256.0 * density.toDouble() * 2.0.pow(zoom.toDouble())
+    val camX = lonToMercatorX(cameraLon) * worldScale
+    val camY = latToMercatorY(cameraLat) * worldScale
+    val ptX = camX + (screenOffset.x - viewportWidthPx * 0.5)
+    val ptY = camY + (screenOffset.y - viewportHeightPx * 0.39)
+    return LatLng(
+        latitude = mercatorYToLat(ptY / worldScale),
+        longitude = mercatorXToLon(ptX / worldScale)
+    )
+}
+
 private fun metersPerPixelAtLat(lat: Double, zoom: Float, density: Float): Double {
     val worldScale = 256.0 * density.toDouble() * 2.0.pow(zoom.toDouble())
     return ((EARTH_CIRCUMFERENCE_METERS * cos(lat * (PI / 180.0))) / worldScale).coerceAtLeast(0.01)
@@ -126,6 +149,10 @@ fun InteractiveRoadMapCanvas(
     routeGeometry: List<LatLng> = emptyList(),
     maxSeparationDistanceKm: Double = 2.0,
     meetingPointCoordinates: LatLng? = null,
+    deviationRoutesByParticipant: Map<String, List<LatLng>> = emptyMap(),
+    alternativeMeetingPoints: List<MeetingPointSuggestion> = emptyList(),
+    isPickingLocationOnMap: Boolean = false,
+    onMapLocationPicked: ((LatLng) -> Unit)? = null,
     interactiveGestures: Boolean = true,
     showMapControls: Boolean = true,
     onSelectParticipant: (String) -> Unit,
@@ -138,6 +165,7 @@ fun InteractiveRoadMapCanvas(
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
     var mapZoom by remember { mutableStateOf(12.2f) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
+    var isFollowingSelf by remember { mutableStateOf(false) }
     var mapStyle by remember { mutableStateOf(MapBaseStyle.OSM_STREETS) }
 
     val tileRevision = MapTileLoader.revision
@@ -186,6 +214,8 @@ fun InteractiveRoadMapCanvas(
     val currentStop by rememberUpdatedState(intermediateStopCoordinates)
     val currentGeometry by rememberUpdatedState(routeGeometry)
     val currentMeetingPoint by rememberUpdatedState(meetingPointCoordinates)
+    val currentIsPicking by rememberUpdatedState(isPickingLocationOnMap)
+    val currentOnMapLocationPicked by rememberUpdatedState(onMapLocationPicked)
 
     fun recenterToFullRoute() {
         val routeSpanKm = GeoSpatialCalculator.distanceKm(currentOrigin, currentDest).coerceAtLeast(5.0)
@@ -230,11 +260,22 @@ fun InteractiveRoadMapCanvas(
         if (target != null && (hasInitializedCamera || focusRequestRevision > 0)) {
             cameraLat = target.location.latitude
             cameraLon = target.location.longitude
-            if (focusRequestRevision > 0 && mapZoom < 14.5f) {
-                mapZoom = 14.8f
+            if (focusRequestRevision > 0) {
+                isFollowingSelf = target.isCurrentUser
+                if (mapZoom < 14.5f) {
+                    mapZoom = 15.0f
+                }
             } else if (mapZoom < 13.0f) {
                 mapZoom = 13.5f
             }
+        }
+    }
+
+    val selfParticipant = participants.firstOrNull { it.isCurrentUser }
+    LaunchedEffect(isFollowingSelf, selfParticipant?.location) {
+        if (isFollowingSelf && selfParticipant != null) {
+            cameraLat = selfParticipant.location.latitude
+            cameraLon = selfParticipant.location.longitude
         }
     }
 
@@ -312,6 +353,9 @@ fun InteractiveRoadMapCanvas(
                     if (interactiveGestures) {
                         Modifier.pointerInput(viewportSize) {
                             detectTransformGestures { _, pan, gestureZoom, _ ->
+                                if (hypot(pan.x, pan.y) > 6f && isFollowingSelf) {
+                                    isFollowingSelf = false
+                                }
                                 val nextZoom = (mapZoom + log2(gestureZoom.coerceIn(0.5f, 2.0f))).coerceIn(
                                     MIN_MAP_ZOOM,
                                     MAX_MAP_ZOOM
@@ -323,6 +367,44 @@ fun InteractiveRoadMapCanvas(
                                 cameraLat = mercatorYToLat(camY / worldScale)
                                 mapZoom = nextZoom
                             }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
+                .then(
+                    if (interactiveGestures && (isPickingLocationOnMap || onMapLocationPicked != null)) {
+                        Modifier.pointerInput(viewportSize, isPickingLocationOnMap) {
+                            detectTapGestures(
+                                onTap = { offset ->
+                                    if (currentIsPicking && viewportSize.width > 0 && viewportSize.height > 0) {
+                                        val tappedLatLng = screenToLatLng(
+                                            screenOffset = offset,
+                                            cameraLat = cameraLat,
+                                            cameraLon = cameraLon,
+                                            zoom = mapZoom,
+                                            viewportWidthPx = viewportSize.width.toFloat(),
+                                            viewportHeightPx = viewportSize.height.toFloat(),
+                                            density = density
+                                        )
+                                        currentOnMapLocationPicked?.invoke(tappedLatLng)
+                                    }
+                                },
+                                onLongPress = { offset ->
+                                    if (viewportSize.width > 0 && viewportSize.height > 0) {
+                                        val pickedLatLng = screenToLatLng(
+                                            screenOffset = offset,
+                                            cameraLat = cameraLat,
+                                            cameraLon = cameraLon,
+                                            zoom = mapZoom,
+                                            viewportWidthPx = viewportSize.width.toFloat(),
+                                            viewportHeightPx = viewportSize.height.toFloat(),
+                                            density = density
+                                        )
+                                        currentOnMapLocationPicked?.invoke(pickedLatLng)
+                                    }
+                                }
+                            )
                         }
                     } else {
                         Modifier
@@ -568,31 +650,65 @@ fun InteractiveRoadMapCanvas(
                 )
             }
 
-            // 6. Rota de desvio quando algum participante está afastado e ponto de reencontro
-            val separatedPeer = participants.firstOrNull { it.status == ParticipantStatus.SEPARATED }
-            if (isSimulatingSeparation || separatedPeer != null) {
-                val sepPt = separatedPeer?.location
-                val convergenceTarget = meetingPointCoordinates ?: destinationCoordinates
-                if (sepPt != null) {
-                    val sepScreen = toScreen(sepPt)
+            // 6. Rotas viárias reais de desvio para todos os participantes separados e ponto de reencontro
+            val separatedParticipants = participants.filter { it.status == ParticipantStatus.SEPARATED }
+            val convergenceTarget = meetingPointCoordinates ?: destinationCoordinates
+            separatedParticipants.forEach { sep ->
+                val realRoute = deviationRoutesByParticipant[sep.id]
+                val deviationPath = if (realRoute != null && realRoute.size >= 2) {
+                    Path().apply {
+                        val p0 = toScreen(realRoute.first())
+                        moveTo(p0.x, p0.y)
+                        realRoute.drop(1).forEach { pt ->
+                            val off = toScreen(pt)
+                            lineTo(off.x, off.y)
+                        }
+                    }
+                } else {
+                    val sepScreen = toScreen(sep.location)
                     val targetScreen = toScreen(convergenceTarget)
-                    val deviationPath = Path().apply {
+                    Path().apply {
                         moveTo(sepScreen.x, sepScreen.y)
                         val ctrlX = (sepScreen.x + targetScreen.x) * 0.5f
                         val ctrlY = minOf(sepScreen.y, targetScreen.y) - 48f
                         quadraticTo(ctrlX, ctrlY, targetScreen.x, targetScreen.y)
                     }
+                }
+                if (realRoute != null && realRoute.size >= 2) {
                     drawPath(
                         path = deviationPath,
-                        color = FigmaOrangeLogo.copy(alpha = 0.88f),
-                        style = Stroke(
-                            width = 5.5f,
-                            cap = StrokeCap.Round,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 11f), 0f)
-                        )
+                        color = Color(0xFF1F1209).copy(alpha = 0.78f),
+                        style = Stroke(width = 8.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
+                drawPath(
+                    path = deviationPath,
+                    color = FigmaOrangeLogo.copy(alpha = 0.92f),
+                    style = Stroke(
+                        width = if (realRoute != null && realRoute.size >= 2) 4.5f else 5.5f,
+                        cap = StrokeCap.Round,
+                        join = StrokeJoin.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 11f), 0f)
+                    )
+                )
             }
+
+            // Marcadores discretos das opções alternativas de ponto de reencontro
+            alternativeMeetingPoints
+                .drop(1)
+                .forEach { alt ->
+                    val altScreen = toScreen(alt.coordinates)
+                    drawCircle(
+                        color = FigmaTealPrimary.copy(alpha = 0.20f),
+                        radius = 12f,
+                        center = altScreen
+                    )
+                    drawCircle(
+                        color = FigmaTealPrimary.copy(alpha = 0.75f),
+                        radius = 5.5f,
+                        center = altScreen
+                    )
+                }
 
             if (meetingPointCoordinates != null) {
                 val mpScreen = toScreen(meetingPointCoordinates)
@@ -611,6 +727,33 @@ fun InteractiveRoadMapCanvas(
                     radius = 4f,
                     center = mpScreen
                 )
+            }
+
+            // 7. Ponteiro / cone de direção (bearing) para veículos em movimento
+            participants.forEach { p ->
+                val bearing = p.bearingDegrees
+                if (p.role != ParticipantRole.STATIONARY_HOST && bearing != null) {
+                    val pScreen = toScreen(p.location)
+                    val azimuthRad = bearing.toDouble() * (PI / 180.0)
+                    val dirX = sin(azimuthRad).toFloat()
+                    val dirY = -cos(azimuthRad).toFloat()
+                    val perpX = -dirY
+                    val perpY = dirX
+                    val tipX = pScreen.x + dirX * 30f * density
+                    val tipY = pScreen.y + dirY * 30f * density
+                    val baseLeftX = pScreen.x + dirX * 14f * density + perpX * 8f * density
+                    val baseLeftY = pScreen.y + dirY * 14f * density + perpY * 8f * density
+                    val baseRightX = pScreen.x + dirX * 14f * density - perpX * 8f * density
+                    val baseRightY = pScreen.y + dirY * 14f * density - perpY * 8f * density
+                    val coneColor = if (p.status == ParticipantStatus.SEPARATED) FigmaOrangeLogo else FigmaNeonCyan
+                    val conePath = Path().apply {
+                        moveTo(tipX, tipY)
+                        lineTo(baseLeftX, baseLeftY)
+                        lineTo(baseRightX, baseRightY)
+                        close()
+                    }
+                    drawPath(path = conePath, color = coneColor.copy(alpha = 0.65f))
+                }
             }
         }
 
@@ -771,8 +914,11 @@ fun InteractiveRoadMapCanvas(
 
                 val isSeparated = p.status == ParticipantStatus.SEPARATED
                 val isFocused = focusedParticipantId == p.id
+                val hasActiveQuickAlert = p.quickStatus != null && !p.quickStatus.isArrival
                 val ringColor = when {
+                    p.hasArrivedAtDestination -> FigmaMintLogo
                     isSeparated -> FigmaOrangeLogo
+                    hasActiveQuickAlert -> Color(0xFFFBBF24)
                     p.role == ParticipantRole.STATIONARY_HOST -> Color(0xFF8B5CF6)
                     else -> FigmaNeonCyan
                 }
@@ -797,14 +943,18 @@ fun InteractiveRoadMapCanvas(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (p.role == ParticipantRole.STATIONARY_HOST) {
-                                Icons.Default.Home
-                            } else {
-                                Icons.Default.DirectionsCar
+                            imageVector = when {
+                                p.role == ParticipantRole.STATIONARY_HOST -> Icons.Default.Home
+                                p.bearingDegrees != null -> Icons.Default.Navigation
+                                else -> Icons.Default.DirectionsCar
                             },
                             contentDescription = p.displayName,
                             tint = Color.White,
-                            modifier = Modifier.size(19.dp)
+                            modifier = if (p.role != ParticipantRole.STATIONARY_HOST && p.bearingDegrees != null) {
+                                Modifier.size(18.dp).rotate(p.bearingDegrees)
+                            } else {
+                                Modifier.size(19.dp)
+                            }
                         )
                     }
 
@@ -828,6 +978,15 @@ fun InteractiveRoadMapCanvas(
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (p.quickStatus != null) {
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = p.quickStatus.badgeText,
+                                    color = if (p.quickStatus.isArrival) FigmaMintLogo else Color(0xFFFBBF24),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
                             if (isSeparated) {
                                 Spacer(Modifier.width(4.dp))
                                 Icon(
@@ -883,6 +1042,32 @@ fun InteractiveRoadMapCanvas(
                                 fontWeight = FontWeight.Bold
                             )
                         }
+                    }
+                }
+
+                if (isFollowingSelf) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF062620).copy(alpha = 0.92f))
+                            .border(1.dp, FigmaNeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .clickable { isFollowingSelf = false }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GpsFixed,
+                            contentDescription = null,
+                            tint = FigmaNeonCyan,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Seguindo seu veículo",
+                            color = FigmaNeonCyan,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
@@ -945,15 +1130,20 @@ fun InteractiveRoadMapCanvas(
                 )
                 HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
                 MapControlIconButton(
-                    icon = Icons.Default.MyLocation,
-                    contentDescription = "Minha localização",
-                    tint = FigmaNeonCyan,
+                    icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
+                    contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
+                    tint = if (isFollowingSelf) FigmaTealPrimary else FigmaNeonCyan,
                     onClick = {
                         val self = participants.firstOrNull { it.isCurrentUser }
-                        if (self != null) {
+                        if (isFollowingSelf) {
+                            isFollowingSelf = false
+                        } else if (self != null) {
+                            isFollowingSelf = true
                             cameraLat = self.location.latitude
                             cameraLon = self.location.longitude
-                            mapZoom = 14.2f
+                            if (mapZoom < 15.0f) {
+                                mapZoom = 15.2f
+                            }
                         }
                     }
                 )

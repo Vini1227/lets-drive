@@ -19,6 +19,7 @@ actual object PlatformNotifier {
     private const val CHANNEL_NAME = "Alertas de Distância da Rota"
     private const val NOTIFICATION_SEPARATION_ID = 4101
     private const val NOTIFICATION_MEETING_POINT_ID = 4102
+    private const val NOTIFICATION_CONVOY_SIGNAL_BASE_ID = 4300
 
     actual fun requestPermissionIfNeeded() {
         val ctx = AndroidLocationHolder.appContext ?: return
@@ -46,6 +47,18 @@ actual object PlatformNotifier {
             notificationId = NOTIFICATION_MEETING_POINT_ID,
             title = NotificationMessages.meetingPointTitle(),
             body = NotificationMessages.meetingPointBody(meetingPointName, destinationName)
+        )
+    }
+
+    actual fun notifyConvoySignal(
+        participantName: String,
+        statusBadge: String,
+        notificationPhrase: String
+    ) {
+        dispatchNotification(
+            notificationId = NOTIFICATION_CONVOY_SIGNAL_BASE_ID + (participantName.hashCode() and 0x7F),
+            title = NotificationMessages.convoySignalTitle(participantName, statusBadge),
+            body = NotificationMessages.convoySignalBody(participantName, notificationPhrase)
         )
     }
 

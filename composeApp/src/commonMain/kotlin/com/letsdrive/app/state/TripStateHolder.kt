@@ -20,6 +20,7 @@ import com.letsdrive.app.data.share.PlatformShareAndQr
 import com.letsdrive.app.data.share.QrCodeEncoder
 import com.letsdrive.app.domain.MeetingPointPlanner
 import com.letsdrive.app.domain.SeparationDetector
+import com.letsdrive.app.model.ConvoyQuickStatus
 import com.letsdrive.app.model.HistoricalTripItem
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
@@ -27,6 +28,7 @@ import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
 import com.letsdrive.app.model.RouteSeparationAlert
+import com.letsdrive.app.model.SeparationReason
 import com.letsdrive.app.model.Trip
 import com.letsdrive.app.model.TripStatus
 import io.github.jan.supabase.auth.status.SessionStatus
@@ -45,6 +47,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlin.math.roundToInt
+import kotlin.time.Clock
+import kotlin.time.ExperimentalTime
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -86,6 +90,7 @@ data class AppUiState(
     val isHardwareGpsActive: Boolean = false,
     val gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
     val isSimulatingSeparation: Boolean = false,
+    val isDemoModeEnabled: Boolean = false,
     val focusedParticipantId: String? = "u1",
     val focusRequestRevision: Int = 0,
     val confirmedMeetingPointName: String? = null,
@@ -95,6 +100,8 @@ data class AppUiState(
     val isRoomOperationLoading: Boolean = false,
     val roomOperationError: String? = null,
     val isCurrentUserTripHost: Boolean = true,
+    val isLoadingMeetingPoints: Boolean = false,
+    val isPickingMeetingPointOnMap: Boolean = false,
     val isSupabaseConnected: Boolean = false,
     val supabaseProjectUrl: String = "",
     val routeDraft: RouteDraft? = null,
@@ -136,6 +143,7 @@ class TripStateHolder(
     private var routeRefreshJob: Job? = null
     private var realtimeSyncJob: Job? = null
     private var meetingPointEnrichJob: Job? = null
+    private var deviationRoutesJob: Job? = null
     private val snapshotSyncMutex = Mutex()
     private val pendingUploadLocation = MutableStateFlow<UploadLocationPayload?>(null)
 
@@ -143,6 +151,7 @@ class TripStateHolder(
     private var activeRemoteParticipantId: String? = null
     private var cachedRemoteParticipants: List<Participant> = emptyList()
     private var cachedRemoteAlert: RouteSeparationAlert? = null
+    private var cachedRemoteAlerts: List<RouteSeparationAlert> = emptyList()
     private var cachedSeparationChecks: Map<String, SeparationCheckResultDto> = emptyMap()
     private var lastLocationSignature: String? = null
     private var lastSeparationCheckMark: TimeMark? = null
@@ -151,10 +160,17 @@ class TripStateHolder(
     private var cachedConfirmedMeetingPointName: String? = null
     private var cachedConfirmedMeetingPointAddress: String? = null
     private var cachedConfirmedMeetingPointCoords: LatLng? = null
-    private var cachedEnrichedMeetingPoint: MeetingPointSuggestion? = null
+    private var cachedEnrichedMeetingPoints: List<MeetingPointSuggestion> = emptyList()
     private var lastMeetingPointEnrichKey: String? = null
     private var lastNotifiedMeetingPointKey: String? = null
+    private var isManualMeetingPointRequested: Boolean = false
+    private var customMapMeetingPointCoords: LatLng? = null
+    private var customMapMeetingPointLabel: String? = null
+    private var cachedDeviationRoutes: Map<String, List<LatLng>> = emptyMap()
+    private var lastDeviationRoutesKey: String? = null
     private var lastKnownUserLocation: LatLng = DEFAULT_MAP_ANCHOR_ORIGIN
+    private var lastBearingAnchorLocation: LatLng? = null
+    private var lastKnownBearingDegrees: Float? = null
     private var lastKnownSpeedKmh: Int = 0
     private var cachedOriginCoords: LatLng = DEFAULT_MAP_ANCHOR_ORIGIN
     private var cachedDestCoords: LatLng = DEFAULT_MAP_ANCHOR_DEST
@@ -165,8 +181,18 @@ class TripStateHolder(
     private var hasReverseGeocodedInitialGps: Boolean = false
     private var hasHardwareGpsFix: Boolean = false
     private var cachedRouteGeometry: List<LatLng> = emptyList()
+    private var cachedIsRealRouteGeometry: Boolean = false
+    private var cachedRouteDistanceKm: Double = 0.0
+    private var cachedRouteDurationMinutes: Int = 0
+    private val peerLastCoordsAndBearing = mutableMapOf<String, Pair<LatLng, Float?>>()
     private var telemetryTick: Int = 0
     private var lastNotifiedAlertKey: String? = null
+    private val notifiedAlertKeys = mutableSetOf<String>()
+    private var currentUserQuickStatus: ConvoyQuickStatus? = null
+    private var currentUserQuickStatusEpochSec: Long? = null
+    private var autoNotifiedOwnMeetingArrivalId: String? = null
+    private var autoNotifiedOwnDestinationArrivalTripId: String? = null
+    private val notifiedConvoySignalKeys = mutableSetOf<String>()
 
     private val _uiState = MutableStateFlow(
         AppUiState(
@@ -200,6 +226,25 @@ class TripStateHolder(
             }
         }
         viewModelScope.launch {
+            var lastTrackingConfig: Pair<Boolean, String>? = null
+            _uiState.collect { st ->
+                val hasActiveTrip = st.currentTrip.inviteCode.isNotBlank()
+                val shouldRunBg = hasActiveTrip &&
+                    st.isSharingLocation &&
+                    st.userRole != ParticipantRole.STATIONARY_HOST &&
+                    st.isLocationPermissionGranted
+                val tripTitle = st.currentTrip.destinationName.ifBlank { st.currentTrip.name }
+                val nextConfig = shouldRunBg to (if (shouldRunBg) tripTitle else "")
+                if (nextConfig != lastTrackingConfig) {
+                    lastTrackingConfig = nextConfig
+                    locationTracker.setBackgroundTrackingEnabled(
+                        enabled = nextConfig.first,
+                        tripTitle = nextConfig.second
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             var skipInitialReplay = launchCode
             DeepLinkBus.incomingInviteCodes.collect { code ->
                 if (skipInitialReplay != null && code.equals(skipInitialReplay, ignoreCase = true)) {
@@ -216,10 +261,12 @@ class TripStateHolder(
     }
 
     fun releaseResources() {
+        locationTracker.setBackgroundTrackingEnabled(false, "")
         stopRoomRealtimeSubscription()
         authSessionJob?.cancel()
         routeRefreshJob?.cancel()
         meetingPointEnrichJob?.cancel()
+        deviationRoutesJob?.cancel()
         viewModelScope.coroutineContext.cancelChildren()
     }
 
@@ -263,6 +310,9 @@ class TripStateHolder(
             cachedStopAddress = metrics.intermediateStopAddress
             cachedStopCoords = metrics.intermediateStopCoordinates
             cachedRouteGeometry = metrics.routeGeometry
+            cachedIsRealRouteGeometry = metrics.isRealRoadGeometry
+            cachedRouteDistanceKm = metrics.distanceKm
+            cachedRouteDurationMinutes = metrics.durationMinutes
             _uiState.update { state ->
                 state.copy(
                     currentTrip = rebuildTripForState(
@@ -273,7 +323,9 @@ class TripStateHolder(
                     )
                 )
             }
-            scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip)
+            val latestTrip = _uiState.value.currentTrip
+            scheduleMeetingPointEnrichmentIfNeeded(latestTrip)
+            scheduleDeviationRoutesRefreshIfNeeded(latestTrip)
         }
     }
 
@@ -330,6 +382,7 @@ class TripStateHolder(
     private fun clearRoomSyncCaches() {
         cachedRemoteParticipants = emptyList()
         cachedRemoteAlert = null
+        cachedRemoteAlerts = emptyList()
         cachedSeparationChecks = emptyMap()
         lastLocationSignature = null
         lastSeparationCheckMark = null
@@ -338,12 +391,26 @@ class TripStateHolder(
         cachedConfirmedMeetingPointName = null
         cachedConfirmedMeetingPointAddress = null
         cachedConfirmedMeetingPointCoords = null
-        cachedEnrichedMeetingPoint = null
+        cachedEnrichedMeetingPoints = emptyList()
         lastMeetingPointEnrichKey = null
         meetingPointEnrichJob?.cancel()
         meetingPointEnrichJob = null
+        isManualMeetingPointRequested = false
+        customMapMeetingPointCoords = null
+        customMapMeetingPointLabel = null
+        cachedDeviationRoutes = emptyMap()
+        lastDeviationRoutesKey = null
+        deviationRoutesJob?.cancel()
+        deviationRoutesJob = null
         lastNotifiedMeetingPointKey = null
         lastNotifiedAlertKey = null
+        notifiedAlertKeys.clear()
+        peerLastCoordsAndBearing.clear()
+        currentUserQuickStatus = null
+        currentUserQuickStatusEpochSec = null
+        autoNotifiedOwnMeetingArrivalId = null
+        autoNotifiedOwnDestinationArrivalTripId = null
+        notifiedConvoySignalKeys.clear()
         pendingUploadLocation.value = null
     }
 
@@ -399,11 +466,15 @@ class TripStateHolder(
         }
     }
 
-    private fun scheduleMeetingPointEnrichmentIfNeeded(trip: Trip) {
-        if (trip.suggestedMeetingPoints.isEmpty()) {
-            cachedEnrichedMeetingPoint = null
+    private fun scheduleMeetingPointEnrichmentIfNeeded(trip: Trip, forceRefresh: Boolean = false) {
+        val shouldPlan = trip.suggestedMeetingPoints.isNotEmpty() || isManualMeetingPointRequested || forceRefresh
+        if (!shouldPlan) {
+            cachedEnrichedMeetingPoints = emptyList()
             lastMeetingPointEnrichKey = null
             meetingPointEnrichJob?.cancel()
+            if (_uiState.value.isLoadingMeetingPoints) {
+                _uiState.update { it.copy(isLoadingMeetingPoints = false) }
+            }
             return
         }
 
@@ -412,11 +483,15 @@ class TripStateHolder(
             val rLon = (p.location.longitude * 1000).roundToInt()
             "${p.id}:${p.role.name}:$rLat,$rLon"
         }
+        val customSig = customMapMeetingPointCoords?.let {
+            "${(it.latitude * 10000).roundToInt()},${(it.longitude * 10000).roundToInt()}"
+        }.orEmpty()
+        val alertsSig = trip.separationAlerts.joinToString(",") { "${it.separatedParticipantId}:${it.reasonType}" }
         val enrichKey = "${trip.id}|$participantsSignature|${trip.routeGeometry.size}|" +
             "${cachedConfirmedMeetingPointId.orEmpty()}|${cachedConfirmedMeetingPointName.orEmpty()}|" +
-            "${trip.activeSeparationAlert != null}"
+            "$alertsSig|$isManualMeetingPointRequested|$customSig"
 
-        if (enrichKey == lastMeetingPointEnrichKey) return
+        if (!forceRefresh && enrichKey == lastMeetingPointEnrichKey) return
         lastMeetingPointEnrichKey = enrichKey
 
         val snapshotState = _uiState.value
@@ -425,26 +500,98 @@ class TripStateHolder(
         val capturedConfirmedName = cachedConfirmedMeetingPointName ?: snapshotState.confirmedMeetingPointName
         val capturedConfirmedAddr = cachedConfirmedMeetingPointAddress
         val capturedConfirmedCoords = cachedConfirmedMeetingPointCoords
+        val capturedCustomCoords = customMapMeetingPointCoords
+        val capturedCustomLabel = customMapMeetingPointLabel
 
+        _uiState.update { it.copy(isLoadingMeetingPoints = true) }
         meetingPointEnrichJob?.cancel()
         meetingPointEnrichJob = viewModelScope.launch {
-            val enriched = runCatching {
-                meetingPointPlanner.enrichMeetingPointOnRoute(
+            val enrichedList = runCatching {
+                meetingPointPlanner.planMeetingPointsOnRoute(
                     participants = trip.participants,
                     destinationName = trip.destinationName,
                     destinationCoords = trip.destinationCoordinates,
                     routeGeometry = trip.routeGeometry,
                     maxDistanceKm = trip.maxSeparationDistanceKm,
-                    activeAlert = trip.activeSeparationAlert,
+                    separationAlerts = trip.separationAlerts,
                     confirmedMeetingPointId = capturedConfirmedId,
                     confirmedMeetingPointName = capturedConfirmedName,
                     confirmedMeetingPointAddress = capturedConfirmedAddr,
-                    confirmedMeetingPointCoords = capturedConfirmedCoords
+                    confirmedMeetingPointCoords = capturedConfirmedCoords,
+                    customCandidateCoords = capturedCustomCoords,
+                    customCandidateLabel = capturedCustomLabel
                 )
-            }.getOrNull() ?: return@launch
+            }.getOrNull()
 
+            if (_uiState.value.currentTrip.id != capturedTripId) {
+                _uiState.update { it.copy(isLoadingMeetingPoints = false) }
+                return@launch
+            }
+            if (enrichedList != null) {
+                cachedEnrichedMeetingPoints = enrichedList
+            }
+            _uiState.update { state ->
+                state.copy(
+                    isLoadingMeetingPoints = false,
+                    currentTrip = rebuildTripForState(
+                        state = state,
+                        userLocation = lastKnownUserLocation
+                    )
+                )
+            }
+            scheduleDeviationRoutesRefreshIfNeeded(_uiState.value.currentTrip)
+        }
+    }
+
+    private fun scheduleDeviationRoutesRefreshIfNeeded(trip: Trip) {
+        val separated = trip.participants
+            .filter { it.status == ParticipantStatus.SEPARATED }
+            .take(4)
+
+        if (separated.isEmpty()) {
+            deviationRoutesJob?.cancel()
+            deviationRoutesJob = null
+            lastDeviationRoutesKey = null
+            if (cachedDeviationRoutes.isNotEmpty()) {
+                cachedDeviationRoutes = emptyMap()
+                _uiState.update { state ->
+                    state.copy(
+                        currentTrip = rebuildTripForState(
+                            state = state,
+                            userLocation = lastKnownUserLocation
+                        )
+                    )
+                }
+            }
+            return
+        }
+
+        val target = cachedConfirmedMeetingPointCoords
+            ?: trip.suggestedMeetingPoints.firstOrNull()?.coordinates
+            ?: trip.destinationCoordinates
+        val targetSig = "${(target.latitude * 1000).roundToInt()},${(target.longitude * 1000).roundToInt()}"
+        val key = separated.joinToString("|") { p ->
+            "${p.id}:${(p.location.latitude * 1000).roundToInt()},${(p.location.longitude * 1000).roundToInt()}"
+        } + "->$targetSig"
+
+        if (key == lastDeviationRoutesKey) return
+        lastDeviationRoutesKey = key
+        val capturedTripId = trip.id
+
+        deviationRoutesJob?.cancel()
+        deviationRoutesJob = viewModelScope.launch {
+            val resolvedMap = coroutineScope {
+                separated.map { p ->
+                    p.id to async {
+                        runCatching {
+                            routeSearchService.calculateDeviationPolyline(p.location, target)
+                        }.getOrDefault(emptyList())
+                    }
+                }.associate { (id, def) -> id to def.await() }
+                    .filterValues { it.size >= 2 }
+            }
             if (_uiState.value.currentTrip.id != capturedTripId) return@launch
-            cachedEnrichedMeetingPoint = enriched
+            cachedDeviationRoutes = resolvedMap
             _uiState.update { state ->
                 state.copy(
                     currentTrip = rebuildTripForState(
@@ -524,7 +671,7 @@ class TripStateHolder(
             confirmedMeetingPointName = resolvedMpName,
             confirmedMeetingPointAddress = cachedConfirmedMeetingPointAddress,
             confirmedMeetingPointCoords = cachedConfirmedMeetingPointCoords,
-            enrichedMeetingPoint = cachedEnrichedMeetingPoint,
+            enrichedMeetingPoint = cachedEnrichedMeetingPoints.firstOrNull(),
             isUserSharingLocation = state.isSharingLocation,
             userLastUpdatedSecondsAgo = computeCurrentUserAgeSeconds(userRole),
             remoteParticipants = cachedRemoteParticipants,
@@ -533,13 +680,28 @@ class TripStateHolder(
             destinationCoords = cachedDestCoords,
             routeGeometry = cachedRouteGeometry,
             intermediateStopAddress = cachedStopAddress,
-            intermediateStopCoords = cachedStopCoords
+            intermediateStopCoords = cachedStopCoords,
+            enrichedMeetingPoints = cachedEnrichedMeetingPoints,
+            remoteAlerts = cachedRemoteAlerts,
+            deviationRoutesByParticipant = cachedDeviationRoutes,
+            isRealRouteGeometry = cachedIsRealRouteGeometry,
+            forceSuggestMeetingPoints = isManualMeetingPointRequested,
+            userBearingDegrees = lastKnownBearingDegrees,
+            plannedRouteDistanceKm = cachedRouteDistanceKm,
+            plannedRouteDurationMinutes = cachedRouteDurationMinutes,
+            userQuickStatus = currentUserQuickStatus,
+            userQuickStatusEpochSec = currentUserQuickStatusEpochSec,
+            enableUserGeofenceArrival = hasHardwareGpsFix
         )
     }
 
-    private suspend fun leaveRemoteParticipantIfNeeded(participantId: String?) {
+    private suspend fun softLeaveRemoteParticipantIfNeeded(
+        participantId: String?,
+        vehicleLabel: String = _uiState.value.userVehicle
+    ) {
         if (SupabaseConfig.isConfigured && !participantId.isNullOrBlank()) {
-            tripRepo.leaveTrip(participantId)
+            val softLeftLabel = SeparationDetector.encodeVehicleAsSoftLeft(vehicleLabel)
+            tripRepo.softLeaveTrip(participantId, softLeftLabel)
         }
     }
 
@@ -570,6 +732,9 @@ class TripStateHolder(
             cachedStopAddress = null
             cachedStopCoords = null
             cachedRouteGeometry = emptyList()
+            cachedIsRealRouteGeometry = false
+            cachedRouteDistanceKm = 0.0
+            cachedRouteDurationMinutes = 0
             cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
             cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
             val (decodedOrigin, _) = SeparationDetector.decodeOriginAndOptionalStop(remoteTripDto.originAddress)
@@ -673,16 +838,23 @@ class TripStateHolder(
         val locationsByParticipant = locationsRes.associateBy { it.participantId }
         val myUserId = getOrCreateUserId()
         val destCoords = currentState.currentTrip.destinationCoordinates
+        @OptIn(ExperimentalTime::class)
+        val nowEpochSec = Clock.System.now().epochSeconds
+        val confirmedMpCoordsSnap = cachedConfirmedMeetingPointCoords
 
         val mappedPeers = participantsRes
             .filter { dto ->
                 val pid = dto.id
-                (pid == null || pid != leaderParticipantId) && dto.userId != myUserId
+                (pid == null || pid != leaderParticipantId) &&
+                    dto.userId != myUserId &&
+                    !SeparationDetector.isParticipantSoftLeft(dto.vehicleOrStatusLabel)
             }
             .mapIndexed { idx, dto ->
                 val pid = dto.id ?: "peer-${dto.userId}-$idx"
                 val role = ParticipantRole.entries.firstOrNull { it.name == dto.role }
                     ?: ParticipantRole.MOVING_VEHICLE
+                val (cleanPeerVehicle, decodedQuickStatus, decodedQuickStatusEpoch) =
+                    SeparationDetector.decodeVehicleAndQuickStatus(dto.vehicleOrStatusLabel, nowEpochSec)
                 val locDto = locationsByParticipant[pid]
                 val parsedCoords = if (dto.isSharingLocation) {
                     locDto?.coords?.let { GeoSpatialCalculator.parsePostGisEwkt(it) }
@@ -709,6 +881,30 @@ class TripStateHolder(
                 } else {
                     locDto?.speedKmh ?: 0
                 }
+                val peerArrivedDest = role != ParticipantRole.STATIONARY_HOST &&
+                    dto.isSharingLocation &&
+                    parsedCoords != null &&
+                    (
+                        decodedQuickStatus == ConvoyQuickStatus.ARRIVED_DESTINATION ||
+                            GeoSpatialCalculator.isWithinGeofence(parsedCoords, destCoords)
+                        )
+                val peerArrivedMp = role != ParticipantRole.STATIONARY_HOST &&
+                    dto.isSharingLocation &&
+                    parsedCoords != null &&
+                    !peerArrivedDest &&
+                    confirmedMpCoordsSnap != null &&
+                    (
+                        decodedQuickStatus == ConvoyQuickStatus.ARRIVED_MEETING_POINT ||
+                            decodedQuickStatus == ConvoyQuickStatus.WAITING_AT_POINT ||
+                            GeoSpatialCalculator.isWithinGeofence(parsedCoords, confirmedMpCoordsSnap)
+                        )
+                val resolvedQuickStatus = when {
+                    peerArrivedDest -> ConvoyQuickStatus.ARRIVED_DESTINATION
+                    peerArrivedMp -> decodedQuickStatus?.takeIf {
+                        it == ConvoyQuickStatus.WAITING_AT_POINT || it == ConvoyQuickStatus.ARRIVED_MEETING_POINT
+                    } ?: ConvoyQuickStatus.ARRIVED_MEETING_POINT
+                    else -> decodedQuickStatus
+                }
                 val sepCheck = separationByParticipant[pid]
                 val distFromLeaderKm = when {
                     !dto.isSharingLocation -> 0.0
@@ -723,30 +919,72 @@ class TripStateHolder(
                     }
                     else -> 0.0
                 }
-                val distToDestKm = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation) {
+                val distToDestKm = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation || peerArrivedDest) {
                     0.0
                 } else {
-                    GeoSpatialCalculator.distanceKm(effectiveCoords, destCoords)
+                    GeoSpatialCalculator.computeRemainingRouteDistanceKm(
+                        point = effectiveCoords,
+                        destination = destCoords,
+                        routeGeometry = cachedRouteGeometry,
+                        isRealRouteGeometry = cachedIsRealRouteGeometry
+                    )
                 }
-                val eta = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation || parsedCoords == null) {
+                val eta = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation || parsedCoords == null || peerArrivedDest) {
                     0
                 } else {
-                    GeoSpatialCalculator.estimateEtaMinutes(distToDestKm, speed)
+                    GeoSpatialCalculator.estimateRoadEtaMinutes(
+                        remainingDistanceKm = distToDestKm,
+                        currentSpeedKmh = speed,
+                        baselineRouteDistanceKm = cachedRouteDistanceKm,
+                        baselineRouteDurationMinutes = cachedRouteDurationMinutes
+                    )
                 }
-                val isExceeded = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation) {
+                val peerBearing = if (role != ParticipantRole.STATIONARY_HOST && dto.isSharingLocation && parsedCoords != null) {
+                    val prev = peerLastCoordsAndBearing[pid]
+                    val computed = if (prev != null) {
+                        GeoSpatialCalculator.computeBearingDegrees(prev.first, parsedCoords)
+                    } else {
+                        null
+                    }
+                    val resolvedBearing = computed ?: prev?.second
+                    if (prev == null || computed != null) {
+                        peerLastCoordsAndBearing[pid] = parsedCoords to resolvedBearing
+                    }
+                    resolvedBearing
+                } else {
+                    null
+                }
+                val isExceeded = if (role == ParticipantRole.STATIONARY_HOST || !dto.isSharingLocation || peerArrivedDest) {
                     false
                 } else {
                     sepCheck?.exceededThreshold
                         ?: (parsedCoords != null && GeoSpatialCalculator.isSeparatedBeyondThreshold(currentUserLoc, parsedCoords, remoteMaxKm))
                 }
+                val offMeters = if (
+                    role != ParticipantRole.STATIONARY_HOST &&
+                    dto.isSharingLocation &&
+                    parsedCoords != null &&
+                    !peerArrivedDest &&
+                    !peerArrivedMp &&
+                    cachedIsRealRouteGeometry &&
+                    cachedRouteGeometry.size >= 2
+                ) {
+                    GeoSpatialCalculator.distanceToPolylineMeters(parsedCoords, cachedRouteGeometry).roundToInt()
+                } else {
+                    0
+                }
+                val isOffRoute = !peerArrivedDest && !peerArrivedMp &&
+                    (offMeters > GeoSpatialCalculator.DEFAULT_OFF_ROUTE_THRESHOLD_METERS)
+                val isSeparatedAny = !peerArrivedDest && (isExceeded || isOffRoute)
                 val status = when {
                     role == ParticipantRole.STATIONARY_HOST -> ParticipantStatus.WAITING_AT_DESTINATION
-                    isExceeded -> ParticipantStatus.SEPARATED
+                    isSeparatedAny -> ParticipantStatus.SEPARATED
                     else -> ParticipantStatus.ON_ROUTE
                 }
                 val colorHex = when {
                     !dto.isSharingLocation -> 0xFF8A94A6
-                    isExceeded -> 0xFFFF7E10
+                    peerArrivedDest -> 0xFF10CEAB
+                    isSeparatedAny -> 0xFFFF7E10
                     isStaleSignal -> 0xFFFFA726
                     role == ParticipantRole.STATIONARY_HOST -> 0xFF8B5CF6
                     else -> 0xFF38F0FC
@@ -755,18 +993,23 @@ class TripStateHolder(
                     role == ParticipantRole.STATIONARY_HOST -> "Parado no destino (acompanhando chegada)"
                     !dto.isSharingLocation -> "Pausou o compartilhamento de localização"
                     parsedCoords == null -> "Conectado na sala • Aguardando sinal GPS"
+                    peerArrivedDest -> "Chegou ao destino!"
+                    peerArrivedMp -> "No Ponto de Reencontro • Aguardando grupo"
                     isStaleSignal -> {
                         val mins = (ageSeconds / 60).coerceAtLeast(1)
                         "⚠ Sem sinal há $mins min (${ageSeconds}s)"
                     }
+                    isOffRoute && isExceeded -> "Fora da rota (${SeparationDetector.formatDistanceBadge(offMeters)}) • Afastado $distFromLeaderKm km"
+                    isOffRoute -> "Fora da rota (${SeparationDetector.formatDistanceBadge(offMeters)})"
                     isExceeded -> "Afastou-se $distFromLeaderKm km (Limite: $remoteMaxKm km)"
+                    resolvedQuickStatus != null -> "${resolvedQuickStatus.badgeText} • A $distFromLeaderKm km • $speed km/h"
                     else -> "A $distFromLeaderKm km do grupo • $speed km/h"
                 }
 
                 Participant(
                     id = pid,
                     displayName = dto.displayName,
-                    vehicleLabel = "${dto.vehicleOrStatusLabel} • ${role.label}",
+                    vehicleLabel = "$cleanPeerVehicle • ${role.label}",
                     role = role,
                     colorHex = colorHex,
                     isCurrentUser = false,
@@ -778,22 +1021,44 @@ class TripStateHolder(
                     etaMinutes = eta,
                     lastUpdatedSecondsAgo = ageSeconds,
                     status = status,
-                    routeNote = note
+                    routeNote = note,
+                    isOffRoute = isOffRoute,
+                    offRouteDistanceMeters = offMeters,
+                    bearingDegrees = peerBearing,
+                    quickStatus = resolvedQuickStatus,
+                    quickStatusUpdatedEpochSec = decodedQuickStatusEpoch ?: if (peerArrivedDest || peerArrivedMp) nowEpochSec else null,
+                    hasArrivedAtMeetingPoint = peerArrivedMp,
+                    hasArrivedAtDestination = peerArrivedDest
                 )
             }
 
         cachedRemoteParticipants = mappedPeers
-        val separatedPeer = mappedPeers.firstOrNull { it.status == ParticipantStatus.SEPARATED }
-        cachedRemoteAlert = separatedPeer?.let { sep ->
-            RouteSeparationAlert(
-                separatedParticipantId = sep.id,
-                separatedParticipantName = sep.displayName,
-                currentDistanceKm = sep.distanceFromLeaderKm,
-                configuredThresholdKm = remoteMaxKm,
-                detectedReason = "Distância geodésica (${sep.distanceFromLeaderKm} km) ultrapassou o limite de $remoteMaxKm km (PostGIS ST_DWithin)",
-                timestampLabel = "Tempo real"
-            )
-        }
+        cachedRemoteAlerts = mappedPeers
+            .filter { it.status == ParticipantStatus.SEPARATED }
+            .map { sep ->
+                val isOnlyOffRoute = sep.isOffRoute && sep.distanceFromLeaderKm <= remoteMaxKm
+                val reasonType = if (isOnlyOffRoute) {
+                    SeparationReason.OFF_PLANNED_ROUTE
+                } else {
+                    SeparationReason.DISTANCE_THRESHOLD
+                }
+                val detectedReason = when {
+                    isOnlyOffRoute -> "Saiu ${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)} da rota planejada (OSRM)"
+                    sep.isOffRoute -> "Fora da rota (${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)}) e afastado ${sep.distanceFromLeaderKm} km (> $remoteMaxKm km)"
+                    else -> "Distância geodésica (${sep.distanceFromLeaderKm} km) ultrapassou o limite de $remoteMaxKm km (PostGIS ST_DWithin)"
+                }
+                RouteSeparationAlert(
+                    separatedParticipantId = sep.id,
+                    separatedParticipantName = sep.displayName,
+                    currentDistanceKm = sep.distanceFromLeaderKm,
+                    configuredThresholdKm = remoteMaxKm,
+                    detectedReason = detectedReason,
+                    timestampLabel = "Tempo real",
+                    reasonType = reasonType,
+                    offRouteMeters = sep.offRouteDistanceMeters
+                )
+            }
+        cachedRemoteAlert = cachedRemoteAlerts.firstOrNull()
 
         _uiState.update { state ->
             val syncedMeetingName = cachedConfirmedMeetingPointName
@@ -821,7 +1086,9 @@ class TripStateHolder(
         }
         val latestTrip = _uiState.value.currentTrip
         scheduleMeetingPointEnrichmentIfNeeded(latestTrip)
+        scheduleDeviationRoutesRefreshIfNeeded(latestTrip)
         checkAndDispatchSeparationNotification(latestTrip)
+        checkAndDispatchConvoySignalNotifications(latestTrip)
     }
 
     private fun restorePersistedSession() {
@@ -853,6 +1120,7 @@ class TripStateHolder(
                 userEmail = restored.email,
                 userRole = restored.role,
                 areNotificationsEnabled = restored.notificationsEnabled,
+                isDemoModeEnabled = restored.isDemoModeEnabled,
                 maxSeparationDistanceKm = restored.maxSeparationKm,
                 recentTrips = sanitizedTrips,
                 currentTrip = updatedTrip
@@ -1030,6 +1298,18 @@ class TripStateHolder(
                 if (sample.isHardwareGps && sampleCoords != null) {
                     hasHardwareGpsFix = true
                     lastHardwareFixMark = TimeSource.Monotonic.markNow()
+                    val anchorForBearing = lastBearingAnchorLocation ?: lastKnownUserLocation
+                    val computedBearing = if (sample.bearingDegrees != null && sample.speedKmh >= 3) {
+                        sample.bearingDegrees
+                    } else {
+                        GeoSpatialCalculator.computeBearingDegrees(anchorForBearing, sampleCoords)
+                    }
+                    if (computedBearing != null) {
+                        lastKnownBearingDegrees = computedBearing
+                        lastBearingAnchorLocation = sampleCoords
+                    } else if (lastBearingAnchorLocation == null) {
+                        lastBearingAnchorLocation = sampleCoords
+                    }
                     lastKnownUserLocation = sampleCoords
                     lastKnownSpeedKmh = sample.speedKmh
                 }
@@ -1088,7 +1368,9 @@ class TripStateHolder(
                         )
                     }
                     scheduleMeetingPointEnrichmentIfNeeded(updatedTrip)
+                    scheduleDeviationRoutesRefreshIfNeeded(updatedTrip)
                     checkAndDispatchSeparationNotification(updatedTrip)
+                    checkAndDispatchConvoySignalNotifications(updatedTrip)
                 } else {
                     _uiState.update { state ->
                         state.copy(
@@ -1141,6 +1423,46 @@ class TripStateHolder(
 
                 val remoteTripId = activeRemoteTripId
                 val remotePartId = activeRemoteParticipantId
+                if (hasRealHardwareFix && sampleCoords != null && sample.accuracyMeters <= 250f &&
+                    currentState.currentTrip.inviteCode.isNotBlank() &&
+                    currentState.userRole != ParticipantRole.STATIONARY_HOST &&
+                    currentState.isSharingLocation
+                ) {
+                    val activeTripId = currentState.currentTrip.id
+                    if (GeoSpatialCalculator.isWithinGeofence(sampleCoords, cachedDestCoords)) {
+                        if (autoNotifiedOwnDestinationArrivalTripId != activeTripId) {
+                            autoNotifiedOwnDestinationArrivalTripId = activeTripId
+                            sendQuickConvoyStatus(
+                                status = ConvoyQuickStatus.ARRIVED_DESTINATION,
+                                isAutomaticGeofence = true
+                            )
+                        }
+                    } else {
+                        val mpCoords = cachedConfirmedMeetingPointCoords
+                        val mpId = cachedConfirmedMeetingPointId
+                        if (mpCoords != null && mpId != null) {
+                            if (GeoSpatialCalculator.isWithinGeofence(sampleCoords, mpCoords)) {
+                                if (autoNotifiedOwnMeetingArrivalId != mpId) {
+                                    autoNotifiedOwnMeetingArrivalId = mpId
+                                    sendQuickConvoyStatus(
+                                        status = ConvoyQuickStatus.ARRIVED_MEETING_POINT,
+                                        isAutomaticGeofence = true
+                                    )
+                                }
+                            } else if (
+                                autoNotifiedOwnMeetingArrivalId == mpId &&
+                                GeoSpatialCalculator.exactDistanceMeters(sampleCoords, mpCoords) >
+                                    GeoSpatialCalculator.ARRIVAL_EXIT_HYSTERESIS_METERS &&
+                                currentUserQuickStatus == ConvoyQuickStatus.ARRIVED_MEETING_POINT
+                            ) {
+                                sendQuickConvoyStatus(
+                                    status = ConvoyQuickStatus.ON_THE_WAY,
+                                    isAutomaticGeofence = true
+                                )
+                            }
+                        }
+                    }
+                }
                 if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && currentState.isSharingLocation) {
                     val uploadCoords = when {
                         currentState.userRole == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
@@ -1162,34 +1484,46 @@ class TripStateHolder(
             }
         }
 
-        // Keep-alive heartbeat para evitar falso "Sem sinal há 1 min" enquanto o grupo apresenta parado
+        // Keep-alive honesto: só renova no servidor quando há GPS recente (<= 45s) ou em modo simulado/anfitrião parado
         viewModelScope.launch {
             while (true) {
                 delay(20_000L)
                 val remoteTripId = activeRemoteTripId
                 val remotePartId = activeRemoteParticipantId
                 val currentState = _uiState.value
-                if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && currentState.isSharingLocation) {
-                    if (hasHardwareGpsFix) {
-                        lastHardwareFixMark = TimeSource.Monotonic.markNow()
+                if (currentState.currentTrip.inviteCode.isNotBlank()) {
+                    _uiState.update { st ->
+                        st.copy(
+                            currentTrip = rebuildTripForState(
+                                state = st,
+                                userLocation = currentEffectiveUserLocation(st)
+                            )
+                        )
                     }
+                }
+                val latestFixAgeSeconds = lastHardwareFixMark?.elapsedNow()?.inWholeSeconds ?: Long.MAX_VALUE
+                val hasFreshHardwareFix = hasHardwareGpsFix && latestFixAgeSeconds <= 45L
+                if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null && currentState.isSharingLocation) {
                     val heartbeatCoords = when {
                         currentState.userRole == ParticipantRole.STATIONARY_HOST -> cachedDestCoords
-                        currentState.isSimulatingSeparation || hasHardwareGpsFix -> currentEffectiveUserLocation(currentState)
-                        else -> cachedOriginCoords
+                        currentState.isSimulatingSeparation -> currentEffectiveUserLocation(currentState)
+                        hasFreshHardwareFix -> lastKnownUserLocation
+                        else -> null
                     }
-                    val heartbeatSpeed = if (currentState.userRole == ParticipantRole.STATIONARY_HOST) {
-                        0
-                    } else {
-                        currentEffectiveSpeedKmh(currentState)
+                    if (heartbeatCoords != null) {
+                        val heartbeatSpeed = if (currentState.userRole == ParticipantRole.STATIONARY_HOST) {
+                            0
+                        } else {
+                            currentEffectiveSpeedKmh(currentState)
+                        }
+                        pendingUploadLocation.value = UploadLocationPayload(
+                            tripId = remoteTripId,
+                            participantId = remotePartId,
+                            coords = heartbeatCoords,
+                            speedKmh = heartbeatSpeed,
+                            immediate = true
+                        )
                     }
-                    pendingUploadLocation.value = UploadLocationPayload(
-                        tripId = remoteTripId,
-                        participantId = remotePartId,
-                        coords = heartbeatCoords,
-                        speedKmh = heartbeatSpeed,
-                        immediate = true
-                    )
                 }
             }
         }
@@ -1482,6 +1816,9 @@ class TripStateHolder(
         cachedStopAddress = null
         cachedStopCoords = null
         cachedRouteGeometry = emptyList()
+        cachedIsRealRouteGeometry = false
+        cachedRouteDistanceKm = 0.0
+        cachedRouteDurationMinutes = 0
         cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
         cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
 
@@ -1490,7 +1827,7 @@ class TripStateHolder(
                 if (!previousPartId.isNullOrBlank()) {
                     tripRepo.deleteParticipantLocation(previousPartId)
                 }
-                leaveRemoteParticipantIfNeeded(previousPartId)
+                softLeaveRemoteParticipantIfNeeded(previousPartId)
                 authRepo.signOut()
             }
         }
@@ -1794,7 +2131,7 @@ class TripStateHolder(
                     return@launch
                 }
 
-                leaveRemoteParticipantIfNeeded(previousPartId)
+                softLeaveRemoteParticipantIfNeeded(previousPartId)
                 stopRoomRealtimeSubscription()
                 clearRoomSyncCaches()
                 activeRemoteTripId = createdTripId
@@ -1805,11 +2142,15 @@ class TripStateHolder(
                 cachedStopAddress = metrics.intermediateStopAddress ?: cleanStop
                 cachedStopCoords = metrics.intermediateStopCoordinates ?: resolvedStop
                 cachedRouteGeometry = metrics.routeGeometry
+                cachedIsRealRouteGeometry = metrics.isRealRoadGeometry
+                cachedRouteDistanceKm = metrics.distanceKm
+                cachedRouteDurationMinutes = metrics.durationMinutes
 
                 val effectiveUserLoc = if (hasHardwareGpsFix) lastKnownUserLocation else cachedOriginCoords
 
                 _uiState.update { st ->
                     val confirmedCode = createdTrip.inviteCode
+                    storageManager.unDismissHistoryEntry(tripId = createdTripId, inviteCode = confirmedCode)
                     storageManager.saveActiveTripSession(confirmedCode, role)
                     val historyItem = HistoricalTripItem(
                         id = createdTripId,
@@ -1851,7 +2192,11 @@ class TripStateHolder(
                             destinationCoords = cachedDestCoords,
                             intermediateStopAddress = cachedStopAddress,
                             intermediateStopCoords = cachedStopCoords,
-                            routeGeometry = cachedRouteGeometry
+                            routeGeometry = cachedRouteGeometry,
+                            isRealRouteGeometry = cachedIsRealRouteGeometry,
+                            userBearingDegrees = lastKnownBearingDegrees,
+                            plannedRouteDistanceKm = cachedRouteDistanceKm,
+                            plannedRouteDurationMinutes = cachedRouteDurationMinutes
                         ),
                         currentScreen = AppScreen.ROOM_CREATED
                     )
@@ -1895,6 +2240,9 @@ class TripStateHolder(
             cachedStopAddress = metrics.intermediateStopAddress ?: cleanStop
             cachedStopCoords = metrics.intermediateStopCoordinates ?: resolvedStop
             cachedRouteGeometry = metrics.routeGeometry
+            cachedIsRealRouteGeometry = metrics.isRealRoadGeometry
+            cachedRouteDistanceKm = metrics.distanceKm
+            cachedRouteDurationMinutes = metrics.durationMinutes
 
             val effectiveUserLoc = if (hasHardwareGpsFix) lastKnownUserLocation else cachedOriginCoords
 
@@ -1937,13 +2285,18 @@ class TripStateHolder(
                         destinationCoords = cachedDestCoords,
                         intermediateStopAddress = cachedStopAddress,
                         intermediateStopCoords = cachedStopCoords,
-                        routeGeometry = cachedRouteGeometry
+                        routeGeometry = cachedRouteGeometry,
+                        isRealRouteGeometry = cachedIsRealRouteGeometry,
+                        userBearingDegrees = lastKnownBearingDegrees,
+                        plannedRouteDistanceKm = cachedRouteDistanceKm,
+                        plannedRouteDurationMinutes = cachedRouteDurationMinutes
                     ),
                     isSimulatingSeparation = false,
                     currentScreen = AppScreen.ROOM_CREATED
                 )
             }
             scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip)
+            scheduleDeviationRoutesRefreshIfNeeded(_uiState.value.currentTrip)
         }
     }
 
@@ -2037,7 +2390,7 @@ class TripStateHolder(
 
                 if (previousPartId != null && previousPartId != joined.id) {
                     tripRepo.deleteParticipantLocation(previousPartId)
-                    leaveRemoteParticipantIfNeeded(previousPartId)
+                    softLeaveRemoteParticipantIfNeeded(previousPartId)
                 }
 
                 stopRoomRealtimeSubscription()
@@ -2057,9 +2410,13 @@ class TripStateHolder(
                         cachedOriginCoords,
                         cachedDestCoords
                     )
+                    cachedIsRealRouteGeometry = false
+                    cachedRouteDistanceKm = 0.0
+                    cachedRouteDurationMinutes = 0
                 }
 
                 _uiState.update { st ->
+                    storageManager.unDismissHistoryEntry(tripId = foundTripId, inviteCode = foundTrip.inviteCode)
                     storageManager.saveActiveTripSession(foundTrip.inviteCode, role)
                     val joinedHistoryItem = HistoricalTripItem(
                         id = foundTripId,
@@ -2101,7 +2458,8 @@ class TripStateHolder(
                             destinationCoords = cachedDestCoords,
                             intermediateStopAddress = decodedStop,
                             intermediateStopCoords = cachedStopCoords,
-                            routeGeometry = cachedRouteGeometry
+                            routeGeometry = cachedRouteGeometry,
+                            userBearingDegrees = lastKnownBearingDegrees
                         ),
                         currentScreen = AppScreen.SHARED_MAP
                     )
@@ -2181,6 +2539,7 @@ class TripStateHolder(
         }
         val latestTrip = _uiState.value.currentTrip
         scheduleMeetingPointEnrichmentIfNeeded(latestTrip)
+        scheduleDeviationRoutesRefreshIfNeeded(latestTrip)
         checkAndDispatchSeparationNotification(latestTrip)
 
         val remoteTripId = activeRemoteTripId
@@ -2197,13 +2556,16 @@ class TripStateHolder(
             val nextMeetingPointName = if (!nextSeparated) null else state.confirmedMeetingPointName
             if (!nextSeparated) {
                 cachedRemoteAlert = null
+                cachedRemoteAlerts = emptyList()
                 cachedSeparationChecks = emptyMap()
+                cachedDeviationRoutes = emptyMap()
+                lastDeviationRoutesKey = null
                 if (activeRemoteTripId == null) {
                     cachedConfirmedMeetingPointId = null
                     cachedConfirmedMeetingPointName = null
                     cachedConfirmedMeetingPointAddress = null
                     cachedConfirmedMeetingPointCoords = null
-                    cachedEnrichedMeetingPoint = null
+                    cachedEnrichedMeetingPoints = emptyList()
                     lastMeetingPointEnrichKey = null
                 }
             }
@@ -2222,6 +2584,7 @@ class TripStateHolder(
         }
         val latestTrip = _uiState.value.currentTrip
         scheduleMeetingPointEnrichmentIfNeeded(latestTrip)
+        scheduleDeviationRoutesRefreshIfNeeded(latestTrip)
         checkAndDispatchSeparationNotification(latestTrip)
 
         val remoteTripId = activeRemoteTripId
@@ -2258,11 +2621,59 @@ class TripStateHolder(
         }
     }
 
-    fun confirmMeetingPoint(meetingPointName: String) {
+    fun requestMeetingPointSuggestions() {
+        isManualMeetingPointRequested = true
+        lastMeetingPointEnrichKey = null
+        _uiState.update { state ->
+            state.copy(
+                currentTrip = rebuildTripForState(
+                    state = state,
+                    userLocation = state.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation
+                )
+            )
+        }
+        scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip, forceRefresh = true)
+    }
+
+    fun startPickingMeetingPointOnMap() {
+        _uiState.update { it.copy(isPickingMeetingPointOnMap = true) }
+    }
+
+    fun cancelPickingMeetingPointOnMap() {
+        _uiState.update { it.copy(isPickingMeetingPointOnMap = false) }
+    }
+
+    fun selectCustomMeetingPointOnMap(tappedCoords: LatLng) {
+        isManualMeetingPointRequested = true
+        customMapMeetingPointCoords = tappedCoords
+        customMapMeetingPointLabel = "Ponto escolhido no mapa"
+        lastMeetingPointEnrichKey = null
+        _uiState.update { state ->
+            val updated = state.copy(isPickingMeetingPointOnMap = false)
+            updated.copy(
+                currentTrip = rebuildTripForState(
+                    state = updated,
+                    userLocation = updated.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation
+                )
+            )
+        }
+        scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip, forceRefresh = true)
+    }
+
+    fun confirmMeetingPoint(
+        meetingPointName: String,
+        meetingPointAddress: String? = null,
+        meetingPointCoords: LatLng? = null
+    ) {
         val currentSnapshot = _uiState.value
-        val suggestion = currentSnapshot.currentTrip.suggestedMeetingPoints.firstOrNull()
-        val mpCoords = suggestion?.coordinates
-            ?: cachedEnrichedMeetingPoint?.coordinates
+        val matchedSuggestion = currentSnapshot.currentTrip.suggestedMeetingPoints.firstOrNull { mp ->
+            (meetingPointCoords != null && GeoSpatialCalculator.exactDistanceMeters(mp.coordinates, meetingPointCoords) < 20.0) ||
+                mp.name.equals(meetingPointName, ignoreCase = true)
+        } ?: currentSnapshot.currentTrip.suggestedMeetingPoints.firstOrNull()
+
+        val mpCoords = meetingPointCoords
+            ?: matchedSuggestion?.coordinates
+            ?: cachedEnrichedMeetingPoints.firstOrNull()?.coordinates
             ?: GeoSpatialCalculator.computeRouteAwareMeetingPoint(
                 movingLocations = currentSnapshot.currentTrip.participants
                     .filter { it.role != ParticipantRole.STATIONARY_HOST }
@@ -2271,25 +2682,41 @@ class TripStateHolder(
                 destination = cachedDestCoords,
                 routeGeometry = cachedRouteGeometry
             )
-        val mpAddress = suggestion?.address ?: "Na via rumo a ${currentSnapshot.currentTrip.destinationName}"
+        val mpAddress = meetingPointAddress?.takeIf { it.isNotBlank() }
+            ?: matchedSuggestion?.address
+            ?: "Na via rumo a ${currentSnapshot.currentTrip.destinationName}"
 
-        cachedConfirmedMeetingPointId = cachedConfirmedMeetingPointId ?: "mp1"
+        isManualMeetingPointRequested = true
+        cachedConfirmedMeetingPointId = matchedSuggestion?.id ?: cachedConfirmedMeetingPointId ?: "mp1"
         cachedConfirmedMeetingPointName = meetingPointName
         cachedConfirmedMeetingPointAddress = mpAddress
         cachedConfirmedMeetingPointCoords = mpCoords
         lastMeetingPointEnrichKey = null
+        lastDeviationRoutesKey = null
+        autoNotifiedOwnMeetingArrivalId = null
+        if (currentUserQuickStatus == ConvoyQuickStatus.ARRIVED_MEETING_POINT ||
+            currentUserQuickStatus == ConvoyQuickStatus.WAITING_AT_POINT
+        ) {
+            currentUserQuickStatus = null
+            currentUserQuickStatusEpochSec = null
+        }
 
         _uiState.update { state ->
-            state.copy(
+            val next = state.copy(
                 confirmedMeetingPointName = meetingPointName,
+                isPickingMeetingPointOnMap = false
+            )
+            next.copy(
                 currentTrip = rebuildTripForState(
-                    state = state.copy(confirmedMeetingPointName = meetingPointName),
-                    userLocation = state.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation,
+                    state = next,
+                    userLocation = next.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation,
                     confirmedMeetingPointId = cachedConfirmedMeetingPointId ?: "mp1"
                 )
             )
         }
-        scheduleMeetingPointEnrichmentIfNeeded(_uiState.value.currentTrip)
+        val latestAfterConfirm = _uiState.value.currentTrip
+        scheduleMeetingPointEnrichmentIfNeeded(latestAfterConfirm, forceRefresh = true)
+        scheduleDeviationRoutesRefreshIfNeeded(latestAfterConfirm)
 
         if (_uiState.value.areNotificationsEnabled) {
             PlatformNotifier.notifyMeetingPointConfirmed(
@@ -2331,23 +2758,151 @@ class TripStateHolder(
         }
     }
 
+    fun clearConfirmedMeetingPoint() {
+        cachedConfirmedMeetingPointId = null
+        cachedConfirmedMeetingPointName = null
+        cachedConfirmedMeetingPointAddress = null
+        cachedConfirmedMeetingPointCoords = null
+        customMapMeetingPointCoords = null
+        customMapMeetingPointLabel = null
+        isManualMeetingPointRequested = false
+        lastMeetingPointEnrichKey = null
+        lastDeviationRoutesKey = null
+        autoNotifiedOwnMeetingArrivalId = null
+        if (currentUserQuickStatus == ConvoyQuickStatus.ARRIVED_MEETING_POINT ||
+            currentUserQuickStatus == ConvoyQuickStatus.WAITING_AT_POINT
+        ) {
+            currentUserQuickStatus = null
+            currentUserQuickStatusEpochSec = null
+        }
+
+        _uiState.update { state ->
+            val cleared = state.copy(confirmedMeetingPointName = null)
+            cleared.copy(
+                currentTrip = rebuildTripForState(
+                    state = cleared,
+                    userLocation = cleared.currentTrip.participants.firstOrNull()?.location ?: lastKnownUserLocation,
+                    confirmedMeetingPointId = null
+                )
+            )
+        }
+        val latest = _uiState.value.currentTrip
+        scheduleMeetingPointEnrichmentIfNeeded(latest)
+        scheduleDeviationRoutesRefreshIfNeeded(latest)
+
+        val remoteTripId = activeRemoteTripId
+        if (SupabaseConfig.isConfigured && remoteTripId != null) {
+            viewModelScope.launch {
+                tripRepo.clearSelectedMeetingPoint(remoteTripId)
+            }
+        }
+    }
+
+    fun openExternalNavigationTo(coords: LatLng, label: String) {
+        PlatformShareAndQr.openExternalNavigation(
+            latitude = coords.latitude,
+            longitude = coords.longitude,
+            label = label
+        )
+    }
+
+    @OptIn(ExperimentalTime::class)
+    fun sendQuickConvoyStatus(
+        status: ConvoyQuickStatus,
+        isAutomaticGeofence: Boolean = false
+    ) {
+        val nowEpoch = Clock.System.now().epochSeconds
+        if (status == ConvoyQuickStatus.ON_THE_WAY) {
+            currentUserQuickStatus = null
+            currentUserQuickStatusEpochSec = null
+        } else {
+            currentUserQuickStatus = status
+            currentUserQuickStatusEpochSec = nowEpoch
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                currentTrip = rebuildTripForState(
+                    state = state,
+                    userLocation = currentEffectiveUserLocation(state)
+                )
+            )
+        }
+
+        if (isAutomaticGeofence && _uiState.value.areNotificationsEnabled && status != ConvoyQuickStatus.ON_THE_WAY) {
+            PlatformNotifier.notifyConvoySignal(
+                participantName = "Você",
+                statusBadge = status.badgeText,
+                notificationPhrase = status.notificationPhrase
+            )
+        }
+
+        val remoteTripId = activeRemoteTripId
+        val remotePartId = activeRemoteParticipantId
+        if (SupabaseConfig.isConfigured && remoteTripId != null && remotePartId != null) {
+            val cleanBaseVehicle = _uiState.value.userVehicle
+            val encodedVehicleLabel = SeparationDetector.encodeVehicleWithQuickStatus(
+                vehicleLabel = cleanBaseVehicle,
+                status = currentUserQuickStatus,
+                timestampEpochSec = nowEpoch
+            )
+            val senderName = _uiState.value.userName
+            val signalType = if (status == ConvoyQuickStatus.ON_THE_WAY) null else status.name
+            viewModelScope.launch {
+                tripRepo.publishParticipantQuickStatus(
+                    tripId = remoteTripId,
+                    participantId = remotePartId,
+                    senderName = senderName,
+                    encodedVehicleLabel = encodedVehicleLabel,
+                    signalType = signalType
+                )
+            }
+        }
+    }
+
+    private fun checkAndDispatchConvoySignalNotifications(trip: Trip) {
+        if (!_uiState.value.areNotificationsEnabled) return
+        trip.activeConvoySignals
+            .filter { !it.isFromCurrentUser }
+            .forEach { signal ->
+                val dedupKey = if (signal.status.isArrival) {
+                    "${trip.id}:${signal.participantId}:${signal.status.name}"
+                } else {
+                    "${trip.id}:${signal.key}"
+                }
+                if (notifiedConvoySignalKeys.add(dedupKey)) {
+                    PlatformNotifier.notifyConvoySignal(
+                        participantName = signal.participantName,
+                        statusBadge = signal.status.badgeText,
+                        notificationPhrase = signal.status.notificationPhrase
+                    )
+                }
+            }
+    }
+
     private fun checkAndDispatchSeparationNotification(trip: Trip) {
-        val alert = trip.activeSeparationAlert
-        if (alert == null) {
+        val currentAlerts = trip.separationAlerts
+        if (currentAlerts.isEmpty()) {
             lastNotifiedAlertKey = null
+            notifiedAlertKeys.clear()
             return
         }
+        val activeKeys = currentAlerts.map { "${trip.id}:${it.separatedParticipantId}:${it.reasonType}" }.toSet()
+        notifiedAlertKeys.retainAll(activeKeys)
+
         if (!_uiState.value.areNotificationsEnabled) return
 
-        val key = "${trip.id}:${alert.separatedParticipantId}"
-        if (key != lastNotifiedAlertKey) {
-            lastNotifiedAlertKey = key
-            PlatformNotifier.notifySeparationAlert(
-                participantName = alert.separatedParticipantName,
-                distanceKm = alert.currentDistanceKm,
-                thresholdKm = alert.configuredThresholdKm,
-                meetingPointName = trip.suggestedMeetingPoints.firstOrNull()?.name
-            )
+        currentAlerts.forEach { alert ->
+            val key = "${trip.id}:${alert.separatedParticipantId}:${alert.reasonType}"
+            if (notifiedAlertKeys.add(key)) {
+                lastNotifiedAlertKey = key
+                PlatformNotifier.notifySeparationAlert(
+                    participantName = alert.separatedParticipantName,
+                    distanceKm = alert.currentDistanceKm,
+                    thresholdKm = alert.configuredThresholdKm,
+                    meetingPointName = trip.suggestedMeetingPoints.firstOrNull()?.name
+                )
+            }
         }
     }
 
@@ -2415,6 +2970,9 @@ class TripStateHolder(
         cachedStopAddress = null
         cachedStopCoords = null
         cachedRouteGeometry = emptyList()
+        cachedIsRealRouteGeometry = false
+        cachedRouteDistanceKm = 0.0
+        cachedRouteDurationMinutes = 0
         cachedOriginCoords = if (hasHardwareGpsFix) lastKnownUserLocation else DEFAULT_MAP_ANCHOR_ORIGIN
         cachedDestCoords = DEFAULT_MAP_ANCHOR_DEST
 
@@ -2467,10 +3025,12 @@ class TripStateHolder(
                 if (wasHost && remoteTripId != null) {
                     tripRepo.updateTripStatus(remoteTripId, remoteStatus)
                     tripRepo.deleteTripLocations(remoteTripId)
-                } else if (!previousPartId.isNullOrBlank()) {
-                    tripRepo.deleteParticipantLocation(previousPartId)
+                } else {
+                    if (!previousPartId.isNullOrBlank()) {
+                        tripRepo.deleteParticipantLocation(previousPartId)
+                    }
+                    softLeaveRemoteParticipantIfNeeded(previousPartId, currentSnapshot.userVehicle)
                 }
-                leaveRemoteParticipantIfNeeded(previousPartId)
                 syncTripHistoryFromRemote()
             }
         }
@@ -2515,10 +3075,16 @@ class TripStateHolder(
                     )
                 )
                 if (activePartId != null) {
+                    @OptIn(ExperimentalTime::class)
+                    val encodedVehicle = SeparationDetector.encodeVehicleWithQuickStatus(
+                        vehicleLabel = newVehicle,
+                        status = currentUserQuickStatus,
+                        timestampEpochSec = currentUserQuickStatusEpochSec ?: Clock.System.now().epochSeconds
+                    )
                     tripRepo.updateParticipantProfile(
                         participantId = activePartId,
                         displayName = newName,
-                        vehicleLabel = newVehicle,
+                        vehicleLabel = encodedVehicle,
                         role = role.name
                     )
                 }
@@ -2611,11 +3177,34 @@ class TripStateHolder(
         }
     }
 
+    fun toggleDemoMode(enabled: Boolean) {
+        storageManager.persistDemoModeEnabled(enabled)
+        val wasSimulating = _uiState.value.isSimulatingSeparation
+        _uiState.update { it.copy(isDemoModeEnabled = enabled) }
+        if (!enabled && wasSimulating) {
+            toggleRouteSeparationSimulation()
+        }
+    }
+
     fun deleteHistoryTrip(itemId: String) {
+        val targetItem = _uiState.value.recentTrips.firstOrNull { it.id == itemId }
         _uiState.update { state ->
             state.copy(
                 recentTrips = storageManager.removeHistoryEntry(state.recentTrips, itemId)
             )
+        }
+        if (
+            SupabaseConfig.isConfigured &&
+            !itemId.startsWith("trip-") &&
+            !itemId.startsWith("local-") &&
+            (targetItem == null || targetItem.status != "ACTIVE")
+        ) {
+            viewModelScope.launch {
+                tripRepo.deleteFinishedTripFromRemoteHistory(
+                    tripId = itemId,
+                    userId = getOrCreateUserId()
+                )
+            }
         }
     }
 

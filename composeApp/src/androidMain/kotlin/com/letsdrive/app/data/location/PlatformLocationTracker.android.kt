@@ -2,6 +2,7 @@ package com.letsdrive.app.data.location
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationListener
@@ -12,12 +13,18 @@ import androidx.core.content.ContextCompat
 import com.letsdrive.app.model.LatLng
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 object AndroidLocationHolder {
     var appContext: Context? = null
@@ -30,8 +37,43 @@ object AndroidLocationHolder {
     private val _permissionEpoch = MutableStateFlow(0)
     val permissionEpoch: StateFlow<Int> = _permissionEpoch.asStateFlow()
 
+    private val _serviceLocations = MutableSharedFlow<LocationSample>(
+        replay = 0,
+        extraBufferCapacity = 16
+    )
+    val serviceLocations: SharedFlow<LocationSample> = _serviceLocations.asSharedFlow()
+
+    private var desiredBackgroundEnabled: Boolean = false
+    private var desiredTripTitle: String = ""
+
     fun init(context: Context) {
         appContext = context.applicationContext
+    }
+
+    fun toLocationSample(location: Location): LocationSample {
+        val speedKmh = if (location.hasSpeed()) {
+            (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
+        } else {
+            0
+        }
+        val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
+        val bearing = if (location.hasBearing()) {
+            ((location.bearing % 360f) + 360f) % 360f
+        } else {
+            null
+        }
+        return LocationSample(
+            coordinates = LatLng(location.latitude, location.longitude),
+            speedKmh = speedKmh,
+            accuracyMeters = accuracy,
+            isHardwareGps = true,
+            status = GpsSignalStatus.ACTIVE_HARDWARE_GPS,
+            bearingDegrees = bearing
+        )
+    }
+
+    fun emitServiceLocation(location: Location) {
+        _serviceLocations.tryEmit(toLocationSample(location))
     }
 
     fun hasLocationPermission(): Boolean {
@@ -49,6 +91,31 @@ object AndroidLocationHolder {
 
     fun notifyPermissionResult() {
         _permissionEpoch.value += 1
+        if (desiredBackgroundEnabled && hasLocationPermission()) {
+            syncBackgroundServiceState()
+        }
+    }
+
+    fun setBackgroundTracking(enabled: Boolean, tripTitle: String) {
+        desiredBackgroundEnabled = enabled
+        desiredTripTitle = tripTitle
+        syncBackgroundServiceState()
+    }
+
+    private fun syncBackgroundServiceState() {
+        val ctx = appContext ?: return
+        if (desiredBackgroundEnabled && hasLocationPermission()) {
+            runCatching {
+                val intent = Intent(ctx, ActiveTripLocationService::class.java).apply {
+                    putExtra(ActiveTripLocationService.EXTRA_TRIP_TITLE, desiredTripTitle)
+                }
+                ContextCompat.startForegroundService(ctx, intent)
+            }
+        } else {
+            runCatching {
+                ctx.stopService(Intent(ctx, ActiveTripLocationService::class.java))
+            }
+        }
     }
 
     fun requestLocationPermission() {
@@ -62,6 +129,10 @@ actual class PlatformLocationTracker actual constructor() {
         AndroidLocationHolder.requestLocationPermission()
     }
 
+    actual fun setBackgroundTrackingEnabled(enabled: Boolean, tripTitle: String) {
+        AndroidLocationHolder.setBackgroundTracking(enabled, tripTitle)
+    }
+
     @SuppressLint("MissingPermission")
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
         val context = AndroidLocationHolder.appContext
@@ -69,6 +140,8 @@ actual class PlatformLocationTracker actual constructor() {
 
         var listenerRegistered = false
         var receivedRealFix = false
+        var lastDirectEmitMark: TimeMark? = null
+        var lastDirectCoords: LatLng? = null
 
         fun isAnyProviderEnabled(): Boolean {
             val mgr = locationManager ?: return false
@@ -81,21 +154,10 @@ actual class PlatformLocationTracker actual constructor() {
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 receivedRealFix = true
-                val speedKmh = if (location.hasSpeed()) {
-                    (location.speed * 3.6f).roundToInt().coerceAtLeast(0)
-                } else {
-                    0
-                }
-                val accuracy = if (location.hasAccuracy()) location.accuracy else 0f
-                trySend(
-                    LocationSample(
-                        coordinates = LatLng(location.latitude, location.longitude),
-                        speedKmh = speedKmh,
-                        accuracyMeters = accuracy,
-                        isHardwareGps = true,
-                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
-                    )
-                )
+                val sample = AndroidLocationHolder.toLocationSample(location)
+                lastDirectEmitMark = TimeSource.Monotonic.markNow()
+                lastDirectCoords = sample.coordinates
+                trySend(sample)
             }
 
             @Deprecated("Deprecated in Android API")
@@ -185,20 +247,10 @@ actual class PlatformLocationTracker actual constructor() {
 
                 if (lastKnown != null) {
                     receivedRealFix = true
-                    val speedKmh = if (lastKnown.hasSpeed()) {
-                        (lastKnown.speed * 3.6f).roundToInt().coerceAtLeast(0)
-                    } else {
-                        0
-                    }
-                    trySend(
-                        LocationSample(
-                            coordinates = LatLng(lastKnown.latitude, lastKnown.longitude),
-                            speedKmh = speedKmh,
-                            accuracyMeters = if (lastKnown.hasAccuracy()) lastKnown.accuracy else 0f,
-                            isHardwareGps = true,
-                            status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
-                        )
-                    )
+                    val sample = AndroidLocationHolder.toLocationSample(lastKnown)
+                    lastDirectEmitMark = TimeSource.Monotonic.markNow()
+                    lastDirectCoords = sample.coordinates
+                    trySend(sample)
                 } else if (isAnyProviderEnabled()) {
                     trySend(
                         LocationSample(
@@ -239,8 +291,24 @@ actual class PlatformLocationTracker actual constructor() {
             }
         }
 
+        val serviceWatcher = launch {
+            AndroidLocationHolder.serviceLocations.collect { sample ->
+                receivedRealFix = true
+                val coords = sample.coordinates
+                val prevCoords = lastDirectCoords
+                val recentDirect = lastDirectEmitMark?.elapsedNow()?.inWholeMilliseconds?.let { it < 800L } == true
+                val samePoint = coords != null && prevCoords != null &&
+                    abs(coords.latitude - prevCoords.latitude) < 1e-5 &&
+                    abs(coords.longitude - prevCoords.longitude) < 1e-5
+                if (!recentDirect || !samePoint) {
+                    trySend(sample)
+                }
+            }
+        }
+
         awaitClose {
             permissionWatcher.cancel()
+            serviceWatcher.cancel()
             runCatching {
                 locationManager?.removeUpdates(listener)
             }

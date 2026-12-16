@@ -34,5 +34,16 @@ actual object PlatformNotifier {
             body = NotificationMessages.meetingPointBody(meetingPointName, destinationName)
         )
     }
+
+    actual fun notifyConvoySignal(
+        participantName: String,
+        statusBadge: String,
+        notificationPhrase: String
+    ) {
+        jsDispatchNotification(
+            title = NotificationMessages.convoySignalTitle(participantName, statusBadge),
+            body = NotificationMessages.convoySignalBody(participantName, notificationPhrase)
+        )
+    }
 }
 

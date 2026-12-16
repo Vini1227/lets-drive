@@ -24,6 +24,7 @@ import com.letsdrive.app.model.HistoricalTripItem
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.components.FigmaTopProfileBar
+import com.letsdrive.app.ui.components.MapTileLoader
 import com.letsdrive.app.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -54,6 +55,7 @@ fun HistoryScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 110.dp)
         ) {
@@ -462,9 +464,11 @@ fun SettingsScreen(
     supabaseProjectUrl: String = "",
     isCurrentUserHost: Boolean = true,
     hasActiveRemoteTrip: Boolean = false,
+    isDemoModeEnabled: Boolean = false,
     onUpdateMaxDistance: (Double) -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit = {},
+    onToggleDemoMode: (Boolean) -> Unit = {},
     onTestNotification: () -> Unit = {},
     onUpdateSupabaseCredentials: (url: String, key: String) -> Unit = { _, _ -> },
     onLogoutClick: () -> Unit,
@@ -484,6 +488,7 @@ fun SettingsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 110.dp)
         ) {
@@ -747,7 +752,68 @@ fun SettingsScreen(
                             )
                         }
                         if (showDeveloperOptions) {
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Modo Demo (Botão Simular)",
+                                        color = FigmaTextWhite,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "Exibe o atalho Simular no mapa para testar desvios",
+                                        color = FigmaTextSubtle,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = isDemoModeEnabled,
+                                    onCheckedChange = onToggleDemoMode,
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = FigmaOrangeLogo
+                                    )
+                                )
+                            }
+
+                            Spacer(Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Cache Offline do Mapa",
+                                        color = FigmaTextWhite,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = "${MapTileLoader.diskCachedTileCount} blocos salvos em disco",
+                                        color = FigmaTextSubtle,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = { MapTileLoader.clearCache() },
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, FigmaTextSubtle),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = "Limpar",
+                                        color = FigmaTextLightGray,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+
+                            Spacer(Modifier.height(10.dp))
                             OutlinedButton(
                                 onClick = { showDbDialog = true },
                                 border = androidx.compose.foundation.BorderStroke(1.dp, FigmaTealPrimary),
@@ -787,6 +853,15 @@ fun SettingsScreen(
                                     label = { Text("Project URL (https://xyz.supabase.co)", fontSize = 11.sp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(7.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = FigmaTealPrimary,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedLabelColor = FigmaTealPrimary,
+                                        unfocusedLabelColor = FigmaTextMuted,
+                                        cursorColor = FigmaTealPrimary
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(10.dp))
@@ -796,6 +871,15 @@ fun SettingsScreen(
                                     label = { Text("Anon Public Key (eyJ...)", fontSize = 11.sp) },
                                     singleLine = true,
                                     shape = RoundedCornerShape(7.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = FigmaTealPrimary,
+                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                                        focusedTextColor = Color.White,
+                                        unfocusedTextColor = Color.White,
+                                        focusedLabelColor = FigmaTealPrimary,
+                                        unfocusedLabelColor = FigmaTextMuted,
+                                        cursorColor = FigmaTealPrimary
+                                    ),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
@@ -866,6 +950,7 @@ fun ProfileScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 110.dp),
             horizontalAlignment = Alignment.CenterHorizontally
@@ -918,6 +1003,13 @@ fun ProfileScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(7.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FigmaTealPrimary,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = FigmaTealPrimary
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -938,6 +1030,13 @@ fun ProfileScreen(
                     },
                     singleLine = true,
                     shape = RoundedCornerShape(7.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = FigmaTealPrimary,
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        cursorColor = FigmaTealPrimary
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 )
 

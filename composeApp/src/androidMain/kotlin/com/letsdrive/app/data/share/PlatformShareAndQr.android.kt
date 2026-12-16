@@ -3,13 +3,31 @@ package com.letsdrive.app.data.share
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import com.google.android.gms.common.moduleinstall.ModuleInstall
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.letsdrive.app.data.location.AndroidLocationHolder
+import com.letsdrive.app.data.remote.AppLogger
 
 actual object PlatformShareAndQr {
+
+    fun prewarmScanner(context: Context) {
+        runCatching {
+            val options = GmsBarcodeScannerOptions.Builder()
+                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+                .build()
+            val scanner = GmsBarcodeScanning.getClient(context.applicationContext, options)
+            val request = ModuleInstallRequest.newBuilder()
+                .addApi(scanner)
+                .build()
+            ModuleInstall.getClient(context.applicationContext)
+                .installModules(request)
+        }
+    }
 
     actual fun shareTripInvite(inviteCode: String, destinationName: String, inviteLink: String) {
         val ctx = AndroidLocationHolder.appContext ?: return
@@ -66,9 +84,14 @@ actual object PlatformShareAndQr {
                     }
                 }
                 .addOnFailureListener { err ->
-                    val isCancelled = (err as? MlKitException)?.errorCode == MlKitException.CODE_SCANNER_CANCELLED ||
+                    val mlErr = err as? MlKitException
+                    val isCancelled = mlErr?.errorCode == MlKitException.CODE_SCANNER_CANCELLED ||
                         err.message?.contains("cancel", ignoreCase = true) == true
                     if (!isCancelled) {
+                        AppLogger.warn("QrScanner", "Scanner QR indisponível no Android (${mlErr?.errorCode})", err)
+                        if (mlErr?.errorCode == MlKitException.CODE_SCANNER_UNAVAILABLE) {
+                            prewarmScanner(activity.applicationContext)
+                        }
                         onFallbackNeeded()
                     }
                 }
@@ -78,5 +101,28 @@ actual object PlatformShareAndQr {
     }
 
     actual fun consumeInitialInviteCodeFromLaunch(): String? = DeepLinkBus.consumePendingCode()
+
+    actual fun openExternalNavigation(latitude: Double, longitude: Double, label: String) {
+        val ctx = AndroidLocationHolder.appContext ?: return
+        val encodedLabel = Uri.encode(label.ifBlank { "Destino" })
+        val geoUri = Uri.parse("geo:0,0?q=$latitude,$longitude($encodedLabel)")
+        val geoResult = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, geoUri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+        }
+        if (geoResult.isFailure) {
+            runCatching {
+                val webUri = Uri.parse(
+                    "https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude&travelmode=driving"
+                )
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, webUri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                ctx.startActivity(fallbackIntent)
+            }
+        }
+    }
 }
 

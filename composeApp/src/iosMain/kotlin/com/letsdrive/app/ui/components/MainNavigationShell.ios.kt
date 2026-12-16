@@ -155,3 +155,13 @@ actual fun BindPlatformBackHandler(
     onBack: () -> Unit
 ) = Unit
 
+@Composable
+actual fun BindKeepScreenOn(enabled: Boolean) {
+    DisposableEffect(enabled) {
+        UIApplication.sharedApplication.idleTimerDisabled = enabled
+        onDispose {
+            UIApplication.sharedApplication.idleTimerDisabled = false
+        }
+    }
+}
+

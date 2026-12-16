@@ -22,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -234,6 +235,52 @@ class TripRemoteRepository {
     }
 
     /**
+     * Marca o participante como tendo saído da sala sem remover seu vínculo de histórico,
+     * limpando também sua localização em tempo real.
+     */
+    suspend fun softLeaveTrip(participantId: String, softLeftVehicleLabel: String): Result<Unit> {
+        deleteParticipantLocation(participantId)
+        return runLogged("softLeaveTrip") {
+            postgrest.from("participants")
+                .update(
+                    {
+                        set("vehicle_or_status_label", softLeftVehicleLabel)
+                    }
+                ) {
+                    filter {
+                        eq("id", participantId)
+                    }
+                }
+        }
+    }
+
+    /**
+     * Remove uma viagem encerrada do histórico remoto do usuário:
+     * apaga o vínculo de participante e, quando criador, apaga a viagem em cascata.
+     */
+    suspend fun deleteFinishedTripFromRemoteHistory(tripId: String, userId: String): Result<Unit> {
+        return runLogged("deleteFinishedTripFromRemoteHistory") {
+            postgrest.from("participants")
+                .delete {
+                    filter {
+                        eq("trip_id", tripId)
+                        eq("user_id", userId)
+                    }
+                }
+            runCatching {
+                postgrest.from("trips")
+                    .delete {
+                        filter {
+                            eq("id", tripId)
+                            eq("creator_id", userId)
+                        }
+                    }
+            }
+            Unit
+        }
+    }
+
+    /**
      * Lista todos os participantes vinculados à viagem.
      */
     suspend fun getTripParticipants(tripId: String): Result<List<ParticipantDto>> {
@@ -391,6 +438,44 @@ class TripRemoteRepository {
     }
 
     /**
+     * Limpa o ponto de reencontro ativo da viagem no Supabase (`selected_meeting_point_id = null`).
+     */
+    suspend fun clearSelectedMeetingPoint(tripId: String): Result<Unit> {
+        val rpcParams = buildJsonObject {
+            put("p_trip_id", tripId)
+        }
+        val rpcResult = runCatching {
+            postgrest.rpc("clear_trip_meeting_point", rpcParams)
+            Unit
+        }
+        if (rpcResult.isSuccess) return rpcResult
+
+        val rpcMsg = rpcResult.exceptionOrNull()?.message.orEmpty()
+        val missingRpc = rpcMsg.contains("PGRST202", ignoreCase = true) ||
+            rpcMsg.contains("Could not find the function", ignoreCase = true)
+        if (!missingRpc) {
+            return Result.failure(
+                rpcResult.exceptionOrNull()
+                    ?: IllegalStateException("Não foi possível remover o ponto de reencontro.")
+            )
+        }
+
+        return runLogged("clearSelectedMeetingPointFallback") {
+            postgrest.from("trips")
+                .update(
+                    buildJsonObject {
+                        put("selected_meeting_point_id", JsonNull)
+                    }
+                ) {
+                    filter {
+                        eq("id", tripId)
+                    }
+                }
+            Unit
+        }
+    }
+
+    /**
      * Busca um ponto de reencontro específico pelo ID.
      */
     suspend fun getMeetingPointById(meetingPointId: String): Result<MeetingPointDto?> {
@@ -523,6 +608,47 @@ class TripRemoteRepository {
                     }
                 }
         }
+    }
+
+    /**
+     * Publica um aviso rápido ou marco de chegada em tempo real via `participants` e registra em `trip_quick_signals`.
+     */
+    suspend fun publishParticipantQuickStatus(
+        tripId: String,
+        participantId: String,
+        senderName: String,
+        encodedVehicleLabel: String,
+        signalType: String?
+    ): Result<Unit> {
+        val participantResult = runLogged("publishParticipantQuickStatus") {
+            postgrest.from("participants")
+                .update(
+                    {
+                        set("vehicle_or_status_label", encodedVehicleLabel)
+                    }
+                ) {
+                    filter {
+                        eq("id", participantId)
+                    }
+                }
+            Unit
+        }
+
+        if (!signalType.isNullOrBlank()) {
+            runCatching {
+                postgrest.from("trip_quick_signals")
+                    .insert(
+                        buildJsonObject {
+                            put("trip_id", tripId)
+                            put("participant_id", participantId)
+                            put("sender_name", senderName)
+                            put("signal_type", signalType)
+                        }
+                    )
+            }
+        }
+
+        return participantResult
     }
 
     /**

@@ -41,5 +41,6 @@ expect object PlatformShareAndQr {
     fun scanOrReadInviteCode(): String?
     fun launchQrScanner(onCodeDetected: (String) -> Unit, onFallbackNeeded: () -> Unit)
     fun consumeInitialInviteCodeFromLaunch(): String?
+    fun openExternalNavigation(latitude: Double, longitude: Double, label: String)
 }
 

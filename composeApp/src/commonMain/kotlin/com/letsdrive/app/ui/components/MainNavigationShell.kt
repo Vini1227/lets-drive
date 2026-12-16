@@ -25,3 +25,6 @@ expect fun BindPlatformBackHandler(
     enabled: Boolean,
     onBack: () -> Unit
 )
+
+@Composable
+expect fun BindKeepScreenOn(enabled: Boolean)

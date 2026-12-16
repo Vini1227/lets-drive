@@ -20,6 +20,35 @@ enum class ParticipantStatus {
     WAITING_AT_DESTINATION
 }
 
+enum class ConvoyQuickStatus(
+    val badgeText: String,
+    val shortActionLabel: String,
+    val notificationPhrase: String,
+    val isArrival: Boolean = false
+) {
+    ON_THE_WAY("Na rota", "Tudo OK", "retomou o deslocamento normal na rota."),
+    FUEL_STOP("Abastecendo", "Abastecer", "avisou: Parei para abastecer."),
+    TRAFFIC_SLOW("Trânsito lento", "Trânsito", "avisou: Trânsito lento neste trecho."),
+    NEED_STOP("Parada rápida", "Parada", "avisou: Preciso fazer uma parada rápida."),
+    WAITING_AT_POINT("No reencontro", "No Ponto", "está aguardando no Ponto de Reencontro.", isArrival = true),
+    ARRIVED_MEETING_POINT("Chegou ao ponto", "Cheguei no Ponto", "chegou ao Ponto de Reencontro!", isArrival = true),
+    ARRIVED_DESTINATION("No destino", "Cheguei", "chegou ao destino final!", isArrival = true)
+}
+
+data class ConvoySignalEvent(
+    val key: String,
+    val participantId: String,
+    val participantName: String,
+    val status: ConvoyQuickStatus,
+    val timestampEpochSec: Long,
+    val isFromCurrentUser: Boolean = false
+)
+
+enum class SeparationReason {
+    DISTANCE_THRESHOLD,
+    OFF_PLANNED_ROUTE
+}
+
 data class LatLng(
     val latitude: Double,
     val longitude: Double
@@ -40,7 +69,14 @@ data class Participant(
     val etaMinutes: Int,
     val lastUpdatedSecondsAgo: Int,
     val status: ParticipantStatus = ParticipantStatus.ON_ROUTE,
-    val routeNote: String? = null
+    val routeNote: String? = null,
+    val isOffRoute: Boolean = false,
+    val offRouteDistanceMeters: Int = 0,
+    val bearingDegrees: Float? = null,
+    val quickStatus: ConvoyQuickStatus? = null,
+    val quickStatusUpdatedEpochSec: Long? = null,
+    val hasArrivedAtMeetingPoint: Boolean = false,
+    val hasArrivedAtDestination: Boolean = false
 )
 
 data class MeetingPointSuggestion(
@@ -52,7 +88,9 @@ data class MeetingPointSuggestion(
     val reason: String,
     val aiAdvisoryNote: String,
     val participantEtas: List<ParticipantMeetingEta>,
-    val isConfirmedByUser: Boolean = false
+    val isConfirmedByUser: Boolean = false,
+    val categoryLabel: String = "Ponto na Rota",
+    val distanceFromOriginKm: Double = 0.0
 )
 
 data class ParticipantMeetingEta(
@@ -92,7 +130,15 @@ data class Trip(
     val participants: List<Participant>,
     val activeSeparationAlert: RouteSeparationAlert? = null,
     val suggestedMeetingPoints: List<MeetingPointSuggestion> = emptyList(),
-    val selectedMeetingPointId: String? = null
+    val selectedMeetingPointId: String? = null,
+    val separationAlerts: List<RouteSeparationAlert> = emptyList(),
+    val deviationRoutesByParticipant: Map<String, List<LatLng>> = emptyMap(),
+    val isRealRouteGeometry: Boolean = false,
+    val plannedRouteDistanceKm: Double = 0.0,
+    val plannedRouteDurationMinutes: Int = 0,
+    val activeConvoySignals: List<ConvoySignalEvent> = emptyList(),
+    val arrivedAtDestinationCount: Int = 0,
+    val movingParticipantsCount: Int = 0
 )
 
 data class RouteSeparationAlert(
@@ -101,5 +147,8 @@ data class RouteSeparationAlert(
     val currentDistanceKm: Double,
     val configuredThresholdKm: Double,
     val detectedReason: String,
-    val timestampLabel: String
+    val timestampLabel: String,
+    val reasonType: SeparationReason = SeparationReason.DISTANCE_THRESHOLD,
+    val offRouteMeters: Int = 0,
+    val additionalSeparatedNames: List<String> = emptyList()
 )

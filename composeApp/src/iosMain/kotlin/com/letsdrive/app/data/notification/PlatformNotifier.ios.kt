@@ -67,6 +67,18 @@ actual object PlatformNotifier {
         )
     }
 
+    actual fun notifyConvoySignal(
+        participantName: String,
+        statusBadge: String,
+        notificationPhrase: String
+    ) {
+        scheduleNotification(
+            identifier = "lets-drive-signal-${participantName.hashCode()}",
+            title = NotificationMessages.convoySignalTitle(participantName, statusBadge),
+            body = NotificationMessages.convoySignalBody(participantName, notificationPhrase)
+        )
+    }
+
     private fun scheduleNotification(
         identifier: String,
         title: String,

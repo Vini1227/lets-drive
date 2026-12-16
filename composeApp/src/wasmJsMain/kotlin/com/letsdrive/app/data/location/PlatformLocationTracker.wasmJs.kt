@@ -12,7 +12,7 @@ private fun jsHasGeolocation(): Boolean = js(
 
 private fun jsWatchGeolocation(
     intervalMs: Int,
-    onFix: (lat: Double, lon: Double, speedMps: Double, accuracyMeters: Double) -> Unit,
+    onFix: (lat: Double, lon: Double, speedMps: Double, headingDeg: Double, accuracyMeters: Double) -> Unit,
     onError: (code: Int) -> Unit
 ): Int = js(
     """(() => {
@@ -23,8 +23,9 @@ private fun jsWatchGeolocation(
             var handlePos = function(pos) {
                 var c = pos.coords || {};
                 var sp = (typeof c.speed === 'number' && !isNaN(c.speed) && c.speed >= 0) ? c.speed : -1;
+                var hd = (typeof c.heading === 'number' && !isNaN(c.heading) && c.heading >= 0 && c.heading <= 360) ? c.heading : -1;
                 var acc = (typeof c.accuracy === 'number' && !isNaN(c.accuracy)) ? c.accuracy : 0;
-                onFix(c.latitude, c.longitude, sp, acc);
+                onFix(c.latitude, c.longitude, sp, hd, acc);
             };
             var primaryId = navigator.geolocation.watchPosition(
                 handlePos,
@@ -72,6 +73,8 @@ actual class PlatformLocationTracker actual constructor() {
         jsRequestGeolocationOnce()
     }
 
+    actual fun setBackgroundTrackingEnabled(enabled: Boolean, tripTitle: String) = Unit
+
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
         if (!jsHasGeolocation()) {
             trySend(
@@ -99,19 +102,21 @@ actual class PlatformLocationTracker actual constructor() {
 
         val watchId = jsWatchGeolocation(
             intervalMs = intervalMs.toInt().coerceAtLeast(1000),
-            onFix = { lat, lon, speedMps, accuracyMeters ->
+            onFix = { lat, lon, speedMps, headingDeg, accuracyMeters ->
                 val speedKmh = if (speedMps >= 0.0) {
                     (speedMps * 3.6).roundToInt().coerceAtLeast(0)
                 } else {
                     0
                 }
+                val bearing = if (headingDeg in 0.0..360.0) headingDeg.toFloat() else null
                 trySend(
                     LocationSample(
                         coordinates = LatLng(latitude = lat, longitude = lon),
                         speedKmh = speedKmh,
                         accuracyMeters = accuracyMeters.toFloat().coerceAtLeast(0f),
                         isHardwareGps = true,
-                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
+                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS,
+                        bearingDegrees = bearing
                     )
                 )
             },

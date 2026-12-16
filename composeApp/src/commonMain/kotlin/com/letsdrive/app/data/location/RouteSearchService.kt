@@ -34,7 +34,17 @@ data class RouteMetrics(
     val originCoordinates: LatLng = LatLng(-9.6498, -35.7089),
     val routeGeometry: List<LatLng> = emptyList(),
     val intermediateStopAddress: String? = null,
-    val intermediateStopCoordinates: LatLng? = null
+    val intermediateStopCoordinates: LatLng? = null,
+    val isRealRoadGeometry: Boolean = false
+)
+
+data class SafeRoadsidePoi(
+    val id: String,
+    val name: String,
+    val categoryLabel: String,
+    val addressHint: String,
+    val coordinates: LatLng,
+    val priorityRank: Int
 )
 
 data class SnappedRoadPoint(
@@ -63,6 +73,7 @@ class RouteSearchService {
         private val routeCache = mutableMapOf<String, RouteMetrics>()
         private val nearestCache = mutableMapOf<String, SnappedRoadPoint>()
         private val tableCache = mutableMapOf<String, List<ParticipantRouteEtaMetric>>()
+        private val overpassPoiCache = mutableMapOf<String, List<SafeRoadsidePoi>>()
         private val nominatimMutex = Mutex()
         private var lastNominatimRequestMark: TimeMark? = null
 
@@ -571,7 +582,8 @@ class RouteSearchService {
                     originCoordinates = originCoords,
                     routeGeometry = geometry.ifEmpty { buildFallbackRouteGeometry(originCoords, destCoords, stopCoords) },
                     intermediateStopAddress = stopAddress,
-                    intermediateStopCoordinates = stopCoords
+                    intermediateStopCoordinates = stopCoords,
+                    isRealRoadGeometry = geometry.isNotEmpty()
                 )
             } else null
         }.onFailure {
@@ -737,6 +749,136 @@ class RouteSearchService {
             tableCache[cacheKey] = result
         }
         return result
+    }
+
+    /**
+     * Consulta locais seguros reais à beira da rota (postos, áreas de descanso, eletropostos e restaurantes)
+     * usando a Overpass API do OpenStreetMap ao redor dos pontos âncora informados.
+     */
+    suspend fun searchSafeMeetingPoisAlongRoute(
+        anchorPoints: List<LatLng>,
+        radiusMeters: Int = 1800
+    ): List<SafeRoadsidePoi> {
+        val anchors = anchorPoints.take(3)
+        if (anchors.isEmpty()) return emptyList()
+
+        val cacheKey = anchors.joinToString("|") { pt ->
+            "${(pt.latitude * 1000).roundToInt()},${(pt.longitude * 1000).roundToInt()}"
+        } + "|r=$radiusMeters"
+        overpassPoiCache[cacheKey]?.let { return it }
+
+        val queryBody = buildString {
+            append("[out:json][timeout:6];(")
+            anchors.forEach { pt ->
+                append("nwr[\"amenity\"=\"fuel\"](around:$radiusMeters,${pt.latitude},${pt.longitude});")
+                append("nwr[\"highway\"~\"^(services|rest_area)$\"](around:$radiusMeters,${pt.latitude},${pt.longitude});")
+                append("nwr[\"amenity\"~\"^(charging_station|restaurant|fast_food|cafe)$\"][\"name\"](around:800,${pt.latitude},${pt.longitude});")
+            }
+            append(");out center 25;")
+        }
+
+        val endpoints = listOf(
+            "https://overpass-api.de/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"
+        )
+
+        var parsedPois: List<SafeRoadsidePoi>? = null
+        for (endpoint in endpoints) {
+            val attempt = runCatching {
+                val body = httpClient.get(endpoint) {
+                    parameter("data", queryBody)
+                }.bodyAsText()
+                val elements = json.parseToJsonElement(body).jsonObject["elements"]?.jsonArray
+                    ?: return@runCatching emptyList()
+
+                elements.mapNotNull { elem ->
+                    val obj = elem.jsonObject
+                    val tags = obj["tags"]?.jsonObject ?: return@mapNotNull null
+                    val centerObj = obj["center"]?.jsonObject
+                    val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull
+                        ?: centerObj?.get("lat")?.jsonPrimitive?.doubleOrNull
+                        ?: return@mapNotNull null
+                    val lon = obj["lon"]?.jsonPrimitive?.doubleOrNull
+                        ?: centerObj?.get("lon")?.jsonPrimitive?.doubleOrNull
+                        ?: return@mapNotNull null
+
+                    val amenity = tags["amenity"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val highway = tags["highway"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+                    val rawName = tags["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val brand = tags["brand"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+
+                    val categoryLabel = when {
+                        highway == "services" || highway == "rest_area" -> "Área de Serviço"
+                        amenity == "fuel" -> "Posto de Combustível"
+                        amenity == "charging_station" -> "Eletroposto"
+                        else -> "Parada / Alimentação"
+                    }
+
+                    val priorityRank = when {
+                        highway == "services" || highway == "rest_area" -> 0
+                        amenity == "fuel" && (rawName != null || brand != null) -> 0
+                        amenity == "charging_station" || amenity in listOf("restaurant", "fast_food", "cafe") -> 1
+                        amenity == "fuel" -> 2
+                        else -> 2
+                    }
+
+                    val displayName = when {
+                        amenity == "fuel" -> {
+                            val base = rawName ?: brand
+                            when {
+                                base == null -> "Posto de Combustível"
+                                base.startsWith("Posto", ignoreCase = true) -> base
+                                else -> "Posto $base"
+                            }
+                        }
+                        highway == "services" || highway == "rest_area" -> rawName ?: "Área de Descanso na Rodovia"
+                        rawName != null -> rawName
+                        brand != null -> brand
+                        else -> return@mapNotNull null
+                    }
+
+                    val street = tags["addr:street"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val suburb = tags["addr:suburb"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val city = tags["addr:city"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val refRoad = tags["ref"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    val addressHint = listOfNotNull(street ?: refRoad, suburb, city).distinct().joinToString(" • ")
+
+                    val elemType = obj["type"]?.jsonPrimitive?.contentOrNull ?: "n"
+                    val elemId = obj["id"]?.jsonPrimitive?.contentOrNull ?: "${lat}_${lon}"
+                    SafeRoadsidePoi(
+                        id = "osm-$elemType-$elemId",
+                        name = displayName,
+                        categoryLabel = categoryLabel,
+                        addressHint = addressHint,
+                        coordinates = LatLng(lat, lon),
+                        priorityRank = priorityRank
+                    )
+                }
+            }.onFailure {
+                AppLogger.warn("RouteSearchService", "Overpass POIs falhou em $endpoint", it)
+            }.getOrNull()
+
+            if (attempt != null) {
+                parsedPois = attempt
+                break
+            }
+        }
+
+        val finalPois = parsedPois.orEmpty()
+        if (finalPois.isNotEmpty()) {
+            overpassPoiCache[cacheKey] = finalPois
+        }
+        return finalPois
+    }
+
+    /**
+     * Calcula a polilinha viária OSRM do veículo separado até o ponto de convergência ou destino.
+     */
+    suspend fun calculateDeviationPolyline(from: LatLng, to: LatLng): List<LatLng> {
+        return calculateRouteByCoordinates(
+            originCoords = from,
+            destCoords = to
+        ).routeGeometry
     }
 
     fun isAddressCachedOrPreset(address: String): Boolean {

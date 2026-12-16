@@ -12,6 +12,10 @@ private fun jsConsumeLaunchUrlInvite(): String = js(
     "(() => { try { return (window.location.search || '') + ' ' + (window.location.hash || ''); } catch (e) { return ''; } })()"
 )
 
+private fun jsOpenExternalUrl(url: String): Unit = js(
+    "((u) => { try { if (typeof window !== 'undefined' && window.open) { window.open(u, '_blank', 'noopener,noreferrer'); } } catch (e) {} })(url)"
+)
+
 actual object PlatformShareAndQr {
     private var launchConsumed = false
 
@@ -39,6 +43,11 @@ actual object PlatformShareAndQr {
         launchConsumed = true
         val urlText = jsConsumeLaunchUrlInvite()
         return QrCodeEncoder.extractInviteCode(urlText)
+    }
+
+    actual fun openExternalNavigation(latitude: Double, longitude: Double, label: String) {
+        val url = "https://www.google.com/maps/dir/?api=1&destination=$latitude,$longitude&travelmode=driving"
+        jsOpenExternalUrl(url)
     }
 }
 

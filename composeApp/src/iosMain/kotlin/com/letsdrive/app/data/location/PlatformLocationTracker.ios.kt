@@ -21,12 +21,49 @@ import platform.darwin.NSObject
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalForeignApi::class)
+private object IosBackgroundTrackingCoordinator {
+    var isEnabled: Boolean = false
+        private set
+    private val activeManagers = mutableSetOf<CLLocationManager>()
+
+    fun setEnabled(enabled: Boolean) {
+        isEnabled = enabled
+        activeManagers.forEach { applyTo(it) }
+    }
+
+    fun register(manager: CLLocationManager) {
+        activeManagers.add(manager)
+        applyTo(manager)
+    }
+
+    fun unregister(manager: CLLocationManager) {
+        activeManagers.remove(manager)
+        runCatching {
+            manager.allowsBackgroundLocationUpdates = false
+            manager.showsBackgroundLocationIndicator = false
+        }
+    }
+
+    fun applyTo(manager: CLLocationManager) {
+        runCatching {
+            manager.pausesLocationUpdatesAutomatically = !isEnabled
+            manager.allowsBackgroundLocationUpdates = isEnabled
+            manager.showsBackgroundLocationIndicator = isEnabled
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
 actual class PlatformLocationTracker actual constructor() {
 
     private val permissionRequester = CLLocationManager()
 
     actual fun requestPermission() {
         permissionRequester.requestWhenInUseAuthorization()
+    }
+
+    actual fun setBackgroundTrackingEnabled(enabled: Boolean, tripTitle: String) {
+        IosBackgroundTrackingCoordinator.setEnabled(enabled)
     }
 
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
@@ -90,6 +127,7 @@ actual class PlatformLocationTracker actual constructor() {
                             )
                         )
                     }
+                    IosBackgroundTrackingCoordinator.register(mgr)
                     mgr.startUpdatingLocation()
                 }
 
@@ -113,6 +151,8 @@ actual class PlatformLocationTracker actual constructor() {
                 val accuracy = lastLoc.horizontalAccuracy.toFloat().let {
                     if (it < 0f) 0f else it
                 }
+                val rawCourse = lastLoc.course
+                val bearing = if (rawCourse in 0.0..360.0) rawCourse.toFloat() else null
 
                 trySend(
                     LocationSample(
@@ -120,7 +160,8 @@ actual class PlatformLocationTracker actual constructor() {
                         speedKmh = speedKmh,
                         accuracyMeters = accuracy,
                         isHardwareGps = true,
-                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS
+                        status = GpsSignalStatus.ACTIVE_HARDWARE_GPS,
+                        bearingDegrees = bearing
                     )
                 )
             }
@@ -138,6 +179,7 @@ actual class PlatformLocationTracker actual constructor() {
         applyAuthorizationState(manager)
 
         awaitClose {
+            IosBackgroundTrackingCoordinator.unregister(manager)
             manager.stopUpdatingLocation()
             manager.delegate = null
         }

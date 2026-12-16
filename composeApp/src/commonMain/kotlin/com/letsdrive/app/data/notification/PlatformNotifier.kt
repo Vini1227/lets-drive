@@ -22,6 +22,12 @@ internal object NotificationMessages {
 
     fun meetingPointBody(meetingPointName: String, destinationName: String): String =
         "$meetingPointName definido para o grupo rumo a $destinationName."
+
+    fun convoySignalTitle(participantName: String, statusBadge: String): String =
+        "$participantName • $statusBadge"
+
+    fun convoySignalBody(participantName: String, notificationPhrase: String): String =
+        "$participantName $notificationPhrase"
 }
 
 expect object PlatformNotifier {
@@ -35,6 +41,11 @@ expect object PlatformNotifier {
     fun notifyMeetingPointConfirmed(
         meetingPointName: String,
         destinationName: String
+    )
+    fun notifyConvoySignal(
+        participantName: String,
+        statusBadge: String,
+        notificationPhrase: String
     )
 }
 

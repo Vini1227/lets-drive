@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0</string>
+	<string>1.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>4</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
@@ -43,6 +43,8 @@
 	<string>O Let's Drive precisa da sua localização para exibir sua posição na rota compartilhada com seus amigos.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>O Let's Drive utiliza sua localização em segundo plano para alertar o grupo caso algum veículo ultrapasse a distância máxima configurada.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>O Let's Drive usa a câmera para ler o QR Code de convite de uma viagem.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -59,6 +61,11 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
+	</array>
+	<key>LSApplicationQueriesSchemes</key>
+	<array>
+		<string>comgooglemaps</string>
+		<string>waze</string>
 	</array>
 </dict>
 </plist>

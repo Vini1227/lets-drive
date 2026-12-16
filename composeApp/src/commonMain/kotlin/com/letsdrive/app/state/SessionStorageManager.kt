@@ -16,7 +16,8 @@ data class RestoredSessionSnapshot(
     val role: ParticipantRole,
     val maxSeparationKm: Double,
     val notificationsEnabled: Boolean,
-    val recentTrips: List<HistoricalTripItem>
+    val recentTrips: List<HistoricalTripItem>,
+    val isDemoModeEnabled: Boolean = false
 )
 
 /**
@@ -37,6 +38,8 @@ class SessionStorageManager {
         const val KEY_RECENT_TRIPS_JSON = "pref_recent_trips_json"
         const val KEY_ACTIVE_TRIP_CODE = "active_trip_invite_code"
         const val KEY_ACTIVE_TRIP_ROLE = "active_trip_role"
+        const val KEY_DEMO_MODE_ENABLED = "pref_demo_mode_enabled"
+        const val KEY_DISMISSED_HISTORY_KEYS_JSON = "pref_dismissed_history_keys_json"
 
         val LEGACY_SEED_HISTORY_IDS = setOf("h1", "h2", "h3", "h4", "h5", "h6", "h7")
     }
@@ -50,6 +53,7 @@ class SessionStorageManager {
         val savedNotifications = PlatformStorage.getBoolean(KEY_NOTIFICATIONS_ENABLED, true)
         val loggedIn = isLoggedIn()
         val savedTrips = loadPersistedRecentTrips().orEmpty()
+        val savedDemoMode = isDemoModeEnabled()
 
         val savedName = PlatformStorage.getString(KEY_USER_NAME, "").trim().ifBlank { "Viajante" }
         val savedHandle = PlatformStorage.getString(KEY_USER_HANDLE, savedName).trim().ifBlank { savedName }
@@ -68,7 +72,8 @@ class SessionStorageManager {
             role = savedRole,
             maxSeparationKm = savedMaxKm,
             notificationsEnabled = savedNotifications,
-            recentTrips = savedTrips
+            recentTrips = savedTrips,
+            isDemoModeEnabled = savedDemoMode
         )
     }
 
@@ -103,7 +108,52 @@ class SessionStorageManager {
         PlatformStorage.remove(KEY_USER_VEHICLE)
         PlatformStorage.remove(KEY_USER_EMAIL)
         PlatformStorage.remove(KEY_USER_ROLE)
+        PlatformStorage.remove(KEY_DISMISSED_HISTORY_KEYS_JSON)
         clearActiveTripSession()
+    }
+
+    fun isDemoModeEnabled(): Boolean = PlatformStorage.getBoolean(KEY_DEMO_MODE_ENABLED, false)
+
+    fun persistDemoModeEnabled(enabled: Boolean) {
+        PlatformStorage.putBoolean(KEY_DEMO_MODE_ENABLED, enabled)
+    }
+
+    fun loadDismissedHistoryKeys(): Set<String> {
+        val raw = PlatformStorage.getString(KEY_DISMISSED_HISTORY_KEYS_JSON)
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            historyJson.decodeFromString<Set<String>>(raw)
+        }.getOrDefault(emptySet())
+    }
+
+    private fun persistDismissedHistoryKeys(keys: Set<String>) {
+        runCatching {
+            PlatformStorage.putString(KEY_DISMISSED_HISTORY_KEYS_JSON, historyJson.encodeToString(keys))
+        }
+    }
+
+    fun unDismissHistoryEntry(tripId: String? = null, inviteCode: String? = null) {
+        val current = loadDismissedHistoryKeys()
+        if (current.isEmpty()) return
+        val toRemove = buildSet {
+            tripId?.trim()?.takeIf { it.isNotBlank() }?.let { add("id:$it") }
+            inviteCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.let { add("code:$it") }
+        }
+        if (toRemove.isEmpty()) return
+        val updated = current - toRemove
+        if (updated.size != current.size) {
+            persistDismissedHistoryKeys(updated)
+        }
+    }
+
+    private fun isHistoryItemDismissed(
+        item: HistoricalTripItem,
+        dismissedKeys: Set<String>
+    ): Boolean {
+        if (dismissedKeys.isEmpty()) return false
+        if ("id:${item.id.trim()}" in dismissedKeys) return true
+        val code = item.inviteCode.trim().uppercase()
+        return code.isNotBlank() && "code:$code" in dismissedKeys
     }
 
     fun saveActiveTripSession(inviteCode: String, role: ParticipantRole) {
@@ -143,9 +193,10 @@ class SessionStorageManager {
     fun loadPersistedRecentTrips(): List<HistoricalTripItem>? {
         val raw = PlatformStorage.getString(KEY_RECENT_TRIPS_JSON)
         if (raw.isBlank()) return null
+        val dismissed = loadDismissedHistoryKeys()
         return runCatching {
             historyJson.decodeFromString<List<HistoricalTripItem>>(raw)
-                .filter { it.id !in LEGACY_SEED_HISTORY_IDS }
+                .filter { it.id !in LEGACY_SEED_HISTORY_IDS && !isHistoryItemDismissed(it, dismissed) }
         }.getOrNull()
     }
 
@@ -186,12 +237,16 @@ class SessionStorageManager {
         current: List<HistoricalTripItem>,
         activeTripId: String? = null
     ): List<HistoricalTripItem> {
-        val currentById = current.associateBy { it.id }
-        val currentByCode = current.mapNotNull { item ->
+        val dismissed = loadDismissedHistoryKeys()
+        val visibleRemote = remote.filterNot { isHistoryItemDismissed(it, dismissed) }
+        val visibleCurrent = current.filterNot { isHistoryItemDismissed(it, dismissed) }
+
+        val currentById = visibleCurrent.associateBy { it.id }
+        val currentByCode = visibleCurrent.mapNotNull { item ->
             item.inviteCode.takeIf { it.isNotBlank() }?.uppercase()?.let { it to item }
         }.toMap()
 
-        val mergedRemote = remote.map { remoteItem ->
+        val mergedRemote = visibleRemote.map { remoteItem ->
             val localMatch = currentById[remoteItem.id]
                 ?: remoteItem.inviteCode.takeIf { it.isNotBlank() }?.uppercase()?.let { currentByCode[it] }
             if (
@@ -213,7 +268,7 @@ class SessionStorageManager {
         val remoteCodes = mergedRemote.mapNotNull { item ->
             item.inviteCode.takeIf { it.isNotBlank() }?.uppercase()
         }.toSet()
-        val remainingLocal = current.filter { local ->
+        val remainingLocal = visibleCurrent.filter { local ->
             local.id !in remoteIds &&
                 (local.inviteCode.isBlank() || local.inviteCode.uppercase() !in remoteCodes)
         }
@@ -239,6 +294,16 @@ class SessionStorageManager {
         existing: List<HistoricalTripItem>,
         itemId: String
     ): List<HistoricalTripItem> {
+        val removed = existing.filter { it.id == itemId }
+        val newDismissedKeys = buildSet {
+            addAll(loadDismissedHistoryKeys())
+            itemId.trim().takeIf { it.isNotBlank() }?.let { add("id:$it") }
+            removed.forEach { item ->
+                item.id.trim().takeIf { it.isNotBlank() }?.let { add("id:$it") }
+                item.inviteCode.trim().uppercase().takeIf { it.isNotBlank() }?.let { add("code:$it") }
+            }
+        }
+        persistDismissedHistoryKeys(newDismissedKeys)
         return existing.filterNot { it.id == itemId }.also { persistRecentTrips(it) }
     }
 

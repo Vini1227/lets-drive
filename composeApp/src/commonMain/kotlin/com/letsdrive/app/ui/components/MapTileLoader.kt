@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
+import com.letsdrive.app.data.local.PlatformTileDiskCache
 import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.data.remote.AppLogger
 import io.ktor.client.request.get
@@ -68,10 +69,35 @@ object MapTileLoader {
     var failedTileCount by mutableIntStateOf(0)
         private set
 
+    var diskCachedTileCount by mutableIntStateOf(0)
+        private set
+
+    init {
+        refreshDiskCacheStats()
+    }
+
+    fun refreshDiskCacheStats() {
+        loaderScope.launch {
+            diskCachedTileCount = PlatformTileDiskCache.countTiles()
+        }
+    }
+
     fun retryFailedTiles() {
         failedMarks.clear()
         failedTileCount = 0
         revision++
+    }
+
+    fun clearCache() {
+        cache.clear()
+        failedMarks.clear()
+        failedTileCount = 0
+        revision++
+        loaderScope.launch {
+            PlatformTileDiskCache.clearAll()
+            diskCachedTileCount = 0
+            revision++
+        }
     }
 
     fun getCachedOrParent(coord: TileCoord): ResolvedTileBitmap? {
@@ -158,13 +184,28 @@ object MapTileLoader {
         }
     }
 
+    private fun tileDiskKey(coord: TileCoord): String {
+        return "${coord.style.name}_${coord.z}_${coord.x}_${coord.y}.png"
+    }
+
     @OptIn(ExperimentalResourceApi::class)
     private suspend fun downloadAndDecodeTile(coord: TileCoord): ImageBitmap? {
+        val diskKey = tileDiskKey(coord)
+        val cachedBytes = PlatformTileDiskCache.readTile(diskKey)
+        if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+            val cachedBitmap = runCatching {
+                withContext(Dispatchers.Default) {
+                    cachedBytes.decodeToImageBitmap()
+                }
+            }.getOrNull()
+            if (cachedBitmap != null) return cachedBitmap
+        }
+
         val urls = buildCandidateUrls(coord)
         val client = RouteSearchService.tileHttpClient
         var lastError: Throwable? = null
         for (url in urls) {
-            val decoded = runCatching {
+            val decodedPair = runCatching {
                 val response = client.get(url)
                 if (!response.status.isSuccess()) {
                     error("HTTP ${response.status.value}")
@@ -173,13 +214,21 @@ object MapTileLoader {
                 if (bytes.isEmpty()) {
                     error("Resposta vazia")
                 }
-                withContext(Dispatchers.Default) {
+                val bitmap = withContext(Dispatchers.Default) {
                     bytes.decodeToImageBitmap()
                 }
+                bitmap to bytes
             }.onFailure { err ->
                 lastError = err
             }.getOrNull()
-            if (decoded != null) return decoded
+            if (decodedPair != null) {
+                val (bitmap, rawBytes) = decodedPair
+                loaderScope.launch {
+                    PlatformTileDiskCache.writeTile(diskKey, rawBytes)
+                    diskCachedTileCount = PlatformTileDiskCache.countTiles()
+                }
+                return bitmap
+            }
         }
         if (urls.isNotEmpty()) {
             AppLogger.warn(
