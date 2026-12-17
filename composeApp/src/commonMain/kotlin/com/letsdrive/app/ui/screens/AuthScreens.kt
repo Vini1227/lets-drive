@@ -1,33 +1,39 @@
 package com.letsdrive.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.letsdrive.app.ui.components.FigmaAmicoIllustration
 import com.letsdrive.app.ui.components.LetsDriveBrandLogo
+import com.letsdrive.app.ui.components.LetsDrivePrimaryButton
+import com.letsdrive.app.ui.components.LetsDriveSecondaryButton
+import com.letsdrive.app.ui.components.LetsDriveSurfaceCard
 import com.letsdrive.app.ui.components.VehicleSelectorField
 import com.letsdrive.app.ui.components.fintechTextFieldColors
 import com.letsdrive.app.ui.theme.*
 
 /**
- * Tela 1: iPhone 17 - 1 (Boas-vindas com Logo "LET'S DRIVE - Sem desvios.")
+ * Tela 1: Boas-vindas com Logo "LET'S DRIVE - Sem desvios.", ilustração Figma e ações na thumb zone.
  */
 @Composable
 fun WelcomeScreen(
@@ -38,116 +44,89 @@ fun WelcomeScreen(
     onClearError: () -> Unit = {},
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
+    val colors = LetsDriveThemeTokens.colors
     var showQuickLoginDialog by remember { mutableStateOf(false) }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FigmaDarkBg)
+            .background(colors.canvas)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 32.dp, vertical = 32.dp)
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
     ) {
-        LetsDriveBrandLogo(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = 150.dp)
-        )
+        Spacer(Modifier.height(16.dp))
+
+        LetsDriveBrandLogo()
 
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(bottom = 24.dp),
+                .weight(1f)
+                .fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            FigmaAmicoIllustration(
+                width = 232.dp,
+                showGlow = true
+            )
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "Siga junto no mapa em tempo real,\nsem perder ninguém no caminho.",
+                color = colors.textSecondary,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 360.dp)
+                .fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             if (!errorMessage.isNullOrBlank()) {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaDangerRed.copy(alpha = 0.18f)),
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.width(280.dp).padding(bottom = 12.dp)
-                ) {
-                    Text(
-                        text = errorMessage,
-                        color = FigmaDangerRed,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-
-            val colors = LetsDriveThemeTokens.colors
-            Row(
-                modifier = Modifier
-                    .width(280.dp)
-                    .height(52.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.accent)
-                    .clickable(enabled = !isLoading) {
-                        onClearError()
-                        showQuickLoginDialog = true
-                    },
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = colors.onAccent,
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = "Conectando...",
-                        color = colors.onAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                } else {
-                    Icon(
-                        imageVector = Icons.Default.Bolt,
-                        contentDescription = null,
-                        tint = colors.onAccent,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "Começar rápido",
-                        color = colors.onAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            Box(
-                modifier = Modifier
-                    .width(280.dp)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(colors.surface)
-                    .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp))
-                    .clickable(enabled = !isLoading) { onLoginClick() },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Entrar com e-mail",
-                    color = colors.textPrimary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold
+                AuthFeedbackBanner(
+                    message = errorMessage,
+                    isError = true,
+                    modifier = Modifier.padding(bottom = 16.dp)
                 )
             }
 
-            Spacer(Modifier.height(6.dp))
+            LetsDrivePrimaryButton(
+                text = "Começar rápido",
+                leadingIcon = Icons.Default.Bolt,
+                isLoading = isLoading,
+                loadingText = "Conectando...",
+                enabled = !isLoading,
+                onClick = {
+                    onClearError()
+                    showQuickLoginDialog = true
+                }
+            )
+
+            Spacer(Modifier.height(12.dp))
+
+            LetsDriveSecondaryButton(
+                text = "Entrar com e-mail",
+                enabled = !isLoading,
+                onClick = onLoginClick
+            )
+
+            Spacer(Modifier.height(8.dp))
 
             TextButton(
                 onClick = onRegisterClick,
-                enabled = !isLoading
+                enabled = !isLoading,
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text(
                     text = "Criar conta com e-mail",
-                    color = FigmaTealPrimary,
+                    color = colors.highlightText,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -167,6 +146,41 @@ fun WelcomeScreen(
 }
 
 @Composable
+private fun AuthFeedbackBanner(
+    message: String,
+    isError: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val colors = LetsDriveThemeTokens.colors
+    val tint = if (isError) colors.danger else colors.accent
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(tint.copy(alpha = 0.14f))
+            .border(1.dp, tint.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (isError) {
+            Icon(
+                imageVector = Icons.Default.ErrorOutline,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(
+            text = message,
+            color = if (isError) colors.textPrimary else colors.highlightText,
+            fontSize = 12.sp,
+            lineHeight = 17.sp
+        )
+    }
+}
+
+@Composable
 private fun QuickGuestLoginDialog(
     onDismiss: () -> Unit,
     onConfirm: (name: String, vehicle: String) -> Unit
@@ -178,11 +192,12 @@ private fun QuickGuestLoginDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
+        shape = RoundedCornerShape(24.dp),
         title = {
             Text(
                 text = "Entrada rápida",
                 color = colors.textPrimary,
-                fontSize = 17.sp,
+                fontSize = 18.sp,
                 fontWeight = FontWeight.Bold
             )
         },
@@ -191,12 +206,17 @@ private fun QuickGuestLoginDialog(
                 Text(
                     text = "Informe como deseja aparecer no mapa e qual veículo vai usar.",
                     color = colors.textSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 17.sp
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp
                 )
-                Spacer(Modifier.height(12.dp))
-                Text("Seu nome", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Seu nome",
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(
                     value = guestName,
                     onValueChange = { guestName = it },
@@ -204,13 +224,18 @@ private fun QuickGuestLoginDialog(
                         Text("Ex: Anderson / Caio", fontSize = 12.sp)
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     colors = fintechTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(12.dp))
-                Text("Veículo ou modo no mapa", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    text = "Veículo ou modo no mapa",
+                    color = colors.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
                 VehicleSelectorField(
                     vehicleLabel = guestVehicle,
                     onVehicleChange = { guestVehicle = it },
@@ -221,14 +246,18 @@ private fun QuickGuestLoginDialog(
         confirmButton = {
             Button(
                 onClick = { onConfirm(guestName, guestVehicle.ifBlank { "Meu Veículo" }) },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                modifier = Modifier.heightIn(min = 44.dp)
             ) {
                 Text("Entrar Agora", color = colors.onAccent, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 44.dp)
+            ) {
                 Text("Cancelar", color = colors.textSecondary)
             }
         }
@@ -236,46 +265,7 @@ private fun QuickGuestLoginDialog(
 }
 
 /**
- * Botão secundário reutilizável para entrada rápida sem necessidade de e-mail/OAuth.
- */
-@Composable
-private fun QuickGuestOutlineButton(
-    text: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LetsDriveThemeTokens.colors
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.surface)
-            .border(1.dp, colors.borderStrong, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled) { onClick() },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center
-    ) {
-        Icon(
-            imageVector = Icons.Default.Bolt,
-            contentDescription = null,
-            tint = FigmaTealPrimary,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = text,
-            color = FigmaTealPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
-    }
-}
-
-/**
- * Tela 2: iPhone 17 - 2 ("Entre na sua conta" + Usuário + Senha + Entrar)
+ * Tela 2: Login com e-mail dentro de surface card limpo e 8pt grid.
  */
 @Composable
 fun LoginScreen(
@@ -290,6 +280,7 @@ fun LoginScreen(
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> },
     onResetPassword: (email: String) -> Unit = {}
 ) {
+    val colors = LetsDriveThemeTokens.colors
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var showForgotPasswordDialog by remember { mutableStateOf(false) }
@@ -299,75 +290,75 @@ fun LoginScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FigmaDarkBg)
+            .background(colors.canvas)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 36.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = FigmaTextWhite)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, CircleShape)
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Voltar",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(8.dp))
 
         LetsDriveBrandLogo()
 
-        Spacer(Modifier.height(42.dp))
+        Spacer(Modifier.height(24.dp))
 
-        Column(modifier = Modifier.widthIn(max = 296.dp).fillMaxWidth()) {
+        LetsDriveSurfaceCard(
+            modifier = Modifier.widthIn(max = 380.dp),
+            contentPadding = PaddingValues(20.dp)
+        ) {
             Text(
                 text = "Entre na sua conta",
-                color = FigmaTextWhite,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Sincronize suas viagens e seu veículo em qualquer aparelho.",
+                color = colors.textSecondary,
+                fontSize = 12.sp
             )
 
             if (!errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaDangerRed.copy(alpha = 0.18f)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage,
-                        color = FigmaDangerRed,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+                Spacer(Modifier.height(16.dp))
+                AuthFeedbackBanner(message = errorMessage, isError = true)
             }
 
             if (!infoMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(12.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaTealPrimary.copy(alpha = 0.18f)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = infoMessage,
-                        color = FigmaTealPrimary,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+                Spacer(Modifier.height(16.dp))
+                AuthFeedbackBanner(message = infoMessage, isError = false)
             }
 
             Spacer(Modifier.height(16.dp))
 
             Text(
                 text = "E-mail",
-                color = FigmaTextWhite,
+                color = colors.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = username,
                 onValueChange = {
@@ -378,7 +369,7 @@ fun LoginScreen(
                     Text("seuemail@exemplo.com", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -387,11 +378,11 @@ fun LoginScreen(
 
             Text(
                 text = "Senha",
-                color = FigmaTextWhite,
+                color = colors.textPrimary,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = password,
                 onValueChange = {
@@ -403,83 +394,70 @@ fun LoginScreen(
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "Esqueci a senha",
-                color = FigmaTealPrimary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+            Spacer(Modifier.height(4.dp))
+
+            Box(
                 modifier = Modifier
                     .align(Alignment.End)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(enabled = !isLoading) {
                         resetEmailInput = username
                         showForgotPasswordDialog = true
                     }
-                    .padding(vertical = 2.dp)
-            )
-
-            Spacer(Modifier.height(24.dp))
-
-            val loginColors = LetsDriveThemeTokens.colors
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(loginColors.accent)
-                    .clickable(enabled = !isLoading) {
-                        onLoginWithEmail(username, password)
-                    },
+                    .padding(horizontal = 6.dp),
                 contentAlignment = Alignment.Center
             ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = loginColors.onAccent,
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(
-                        text = "Entrar",
-                        color = loginColors.onAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Text(
+                    text = "Esqueci minha senha",
+                    color = colors.highlightText,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(12.dp))
 
-            // Divisor "Ou"
+            LetsDrivePrimaryButton(
+                text = "Entrar",
+                isLoading = isLoading,
+                enabled = !isLoading,
+                onClick = { onLoginWithEmail(username, password) }
+            )
+
+            Spacer(Modifier.height(16.dp))
+
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 HorizontalDivider(
                     modifier = Modifier.weight(1f),
-                    color = FigmaTextWhite.copy(alpha = 0.3f)
+                    color = colors.borderSubtle
                 )
                 Text(
                     text = "  Ou  ",
-                    color = FigmaTextWhite,
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.Medium
                 )
                 HorizontalDivider(
                     modifier = Modifier.weight(1f),
-                    color = FigmaTextWhite.copy(alpha = 0.3f)
+                    color = colors.borderSubtle
                 )
             }
 
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
 
-            QuickGuestOutlineButton(
+            LetsDriveSecondaryButton(
                 text = "Entrar Rápido sem E-mail",
+                leadingIcon = Icons.Default.Bolt,
+                accentTinted = true,
                 enabled = !isLoading,
                 onClick = {
                     onClearError()
@@ -488,15 +466,19 @@ fun LoginScreen(
             )
         }
 
-        Spacer(Modifier.height(40.dp))
+        Spacer(Modifier.height(16.dp))
 
-        Text(
-            text = "Não tem uma conta? Cadastre-se",
-            color = FigmaTextWhite,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.clickable { onNavigateToRegister() }
-        )
+        TextButton(
+            onClick = onNavigateToRegister,
+            modifier = Modifier.heightIn(min = 44.dp)
+        ) {
+            Text(
+                text = "Não tem uma conta? Cadastre-se",
+                color = colors.highlightText,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
     }
 
     if (showQuickLoginDialog) {
@@ -512,13 +494,13 @@ fun LoginScreen(
     if (showForgotPasswordDialog) {
         AlertDialog(
             onDismissRequest = { showForgotPasswordDialog = false },
-            containerColor = FigmaDarkBg,
-            titleContentColor = FigmaTextWhite,
-            textContentColor = FigmaTextWhite,
+            containerColor = colors.surface,
+            shape = RoundedCornerShape(24.dp),
             title = {
                 Text(
                     text = "Recuperar senha",
-                    fontSize = 16.sp,
+                    color = colors.textPrimary,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
             },
@@ -526,45 +508,43 @@ fun LoginScreen(
                 Column {
                     Text(
                         text = "Informe o e-mail da sua conta para enviarmos o link de redefinição.",
-                        color = FigmaTextWhite.copy(alpha = 0.78f),
-                        fontSize = 13.sp
+                        color = colors.textSecondary,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
                     )
-                    Spacer(Modifier.height(12.dp))
+                    Spacer(Modifier.height(16.dp))
                     OutlinedTextField(
                         value = resetEmailInput,
                         onValueChange = { resetEmailInput = it },
                         placeholder = {
-                            Text(
-                                "seuemail@exemplo.com",
-                                color = FigmaTextWhite.copy(alpha = 0.3f),
-                                fontSize = 13.sp
-                            )
+                            Text("seuemail@exemplo.com", fontSize = 12.sp)
                         },
                         singleLine = true,
-                        shape = RoundedCornerShape(7.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = FigmaTealPrimary,
-                            unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                            focusedTextColor = FigmaTextWhite,
-                            unfocusedTextColor = FigmaTextWhite
-                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = fintechTextFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             },
             confirmButton = {
-                TextButton(
+                Button(
                     onClick = {
                         onResetPassword(resetEmailInput)
                         showForgotPasswordDialog = false
-                    }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                    modifier = Modifier.heightIn(min = 44.dp)
                 ) {
-                    Text("Enviar", color = FigmaTealPrimary, fontWeight = FontWeight.Bold)
+                    Text("Enviar", color = colors.onAccent, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showForgotPasswordDialog = false }) {
-                    Text("Cancelar", color = FigmaTextWhite.copy(alpha = 0.7f))
+                TextButton(
+                    onClick = { showForgotPasswordDialog = false },
+                    modifier = Modifier.heightIn(min = 44.dp)
+                ) {
+                    Text("Cancelar", color = colors.textSecondary)
                 }
             }
         )
@@ -572,7 +552,7 @@ fun LoginScreen(
 }
 
 /**
- * Tela complementar de Cadastro seguindo o mesmo visual do Login (iPhone 17 - 2)
+ * Tela complementar de Cadastro com card unificado, 8pt grid e seletor de veículo.
  */
 @Composable
 fun RegisterScreen(
@@ -584,6 +564,7 @@ fun RegisterScreen(
     onRegisterWithEmail: (name: String, email: String, vehicle: String, pass: String) -> Unit = { _, _, _, _ -> },
     onQuickGuestLogin: (name: String, vehicle: String) -> Unit = { _, _ -> }
 ) {
+    val colors = LetsDriveThemeTokens.colors
     var name by remember { mutableStateOf("") }
     var email by remember { mutableStateOf("") }
     var vehicle by remember { mutableStateOf("") }
@@ -593,52 +574,70 @@ fun RegisterScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(FigmaDarkBg)
+            .background(colors.canvas)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 36.dp, vertical = 16.dp),
+            .padding(horizontal = 24.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Row(modifier = Modifier.fillMaxWidth()) {
-            IconButton(onClick = onBackToLogin) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Voltar", tint = FigmaTextWhite)
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderSubtle, CircleShape)
+                    .clickable(onClick = onBackToLogin),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Voltar",
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
 
+        Spacer(Modifier.height(8.dp))
+
         LetsDriveBrandLogo()
 
-        Spacer(Modifier.height(28.dp))
+        Spacer(Modifier.height(24.dp))
 
-        Column(modifier = Modifier.widthIn(max = 296.dp).fillMaxWidth()) {
+        LetsDriveSurfaceCard(
+            modifier = Modifier.widthIn(max = 380.dp),
+            contentPadding = PaddingValues(20.dp)
+        ) {
             Text(
                 text = "Crie sua conta",
-                color = FigmaTextWhite,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.ExtraBold
+                color = colors.textPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Configure seu perfil e o ícone que aparece no mapa.",
+                color = colors.textSecondary,
+                fontSize = 12.sp
             )
 
             if (!errorMessage.isNullOrBlank()) {
-                Spacer(Modifier.height(10.dp))
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaDangerRed.copy(alpha = 0.18f)),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage,
-                        color = FigmaDangerRed,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
+                Spacer(Modifier.height(16.dp))
+                AuthFeedbackBanner(message = errorMessage, isError = true)
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Text("Seu Nome / Apelido", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Seu Nome / Apelido",
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = name,
                 onValueChange = {
@@ -649,15 +648,20 @@ fun RegisterScreen(
                     Text("Ex: Anderson / Caio", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Text("E-mail", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "E-mail",
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = email,
                 onValueChange = {
@@ -668,25 +672,35 @@ fun RegisterScreen(
                     Text("seuemail@exemplo.com", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Text("Veículo ou modo no mapa", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Veículo ou modo no mapa",
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
             VehicleSelectorField(
                 vehicleLabel = vehicle,
                 onVehicleChange = { vehicle = it },
                 compact = true
             )
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(16.dp))
 
-            Text("Senha", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Senha",
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = password,
                 onValueChange = {
@@ -698,45 +712,28 @@ fun RegisterScreen(
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(24.dp))
 
-            val registerColors = LetsDriveThemeTokens.colors
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(registerColors.accent)
-                    .clickable(enabled = !isLoading) {
-                        onRegisterWithEmail(name, email, vehicle.ifBlank { "Meu Veículo" }, password)
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                if (isLoading) {
-                    CircularProgressIndicator(
-                        color = registerColors.onAccent,
-                        modifier = Modifier.size(22.dp),
-                        strokeWidth = 2.dp
-                    )
-                } else {
-                    Text(
-                        text = "Concluir Cadastro",
-                        color = registerColors.onAccent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+            LetsDrivePrimaryButton(
+                text = "Concluir Cadastro",
+                isLoading = isLoading,
+                enabled = !isLoading,
+                onClick = {
+                    onRegisterWithEmail(name, email, vehicle.ifBlank { "Meu Veículo" }, password)
                 }
-            }
+            )
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(12.dp))
 
-            QuickGuestOutlineButton(
+            LetsDriveSecondaryButton(
                 text = "Entrar Rápido sem E-mail",
+                leadingIcon = Icons.Default.Bolt,
+                accentTinted = true,
                 enabled = !isLoading,
                 onClick = {
                     onClearError()

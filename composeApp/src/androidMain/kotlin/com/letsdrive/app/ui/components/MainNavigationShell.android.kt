@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -135,9 +136,14 @@ actual fun MainNavigationShell(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(if (isPlusFlowActive) colors.accent else colors.textPrimary)
+                            .border(
+                                width = 1.dp,
+                                color = if (isPlusFlowActive) colors.accent else colors.borderStrong,
+                                shape = CircleShape
+                            )
                             .clickable(onClick = onPlusButtonClick),
                         contentAlignment = Alignment.Center
                     ) {
