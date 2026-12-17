@@ -27,12 +27,32 @@ import kotlin.time.TimeSource
 enum class MapBaseStyle(
     val label: String,
     val isLight: Boolean,
-    val hasReferenceOverlay: Boolean = false
+    val hasReferenceOverlay: Boolean = false,
+    val maxNativeTileZoom: Int = 18
 ) {
-    UBER_DARK("Escuro Minimalista", isLight = false, hasReferenceOverlay = true),
-    UBER_LIGHT("Claro Minimalista", isLight = true, hasReferenceOverlay = true),
-    DETAILED_STREETS("Ruas Detalhadas", isLight = true, hasReferenceOverlay = false),
-    GRID_ONLY("Grade Offline", isLight = false, hasReferenceOverlay = false)
+    UBER_DARK("Escuro Minimalista", isLight = false, hasReferenceOverlay = true, maxNativeTileZoom = 16),
+    UBER_LIGHT("Claro Minimalista", isLight = true, hasReferenceOverlay = true, maxNativeTileZoom = 16),
+    DETAILED_STREETS("Ruas Detalhadas", isLight = true, hasReferenceOverlay = false, maxNativeTileZoom = 19),
+    GRID_ONLY("Grade Offline", isLight = false, hasReferenceOverlay = false, maxNativeTileZoom = 18)
+}
+
+internal fun isNoDataPlaceholderTileBytes(bytes: ByteArray, zoom: Int = 17): Boolean {
+    if (bytes.size == 2521 &&
+        bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() &&
+        bytes[100] == 9.toByte() &&
+        bytes[1000] == 70.toByte()
+    ) {
+        return true
+    }
+    if (zoom > 16 &&
+        bytes.size == 875 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte()
+    ) {
+        return true
+    }
+    return false
 }
 
 data class TileCoord(
@@ -114,14 +134,14 @@ object MapTileLoader {
                 srcFractionSize = 1f
             )
         }
-        // Fallback progressivo para tile pai (até 2 níveis acima) enquanto o nível atual baixa
-        for (delta in 1..2) {
+        // Fallback progressivo para tile pai (até 3 níveis acima) enquanto o nível atual baixa ou em overzoom
+        for (delta in 1..3) {
             val parentZ = coord.z - delta
             if (parentZ < 0) break
             val factor = 1 shl delta
             val parentX = coord.x / factor
             val parentY = coord.y / factor
-            val parentCoord = TileCoord(coord.style, parentZ, parentX, parentY)
+            val parentCoord = TileCoord(coord.style, parentZ, parentX, parentY, isOverlay = coord.isOverlay)
             cache[parentCoord]?.let { parentBmp ->
                 val subSize = 1f / factor.toFloat()
                 val subX = (coord.x % factor) * subSize
@@ -194,11 +214,16 @@ object MapTileLoader {
         return "${coord.style.name}_${coord.z}_${coord.x}_${coord.y}${suffix}.png"
     }
 
+    internal fun isNoDataPlaceholderTile(bytes: ByteArray, zoom: Int = 17): Boolean =
+        isNoDataPlaceholderTileBytes(bytes, zoom)
+
     @OptIn(ExperimentalResourceApi::class)
     private suspend fun downloadAndDecodeTile(coord: TileCoord): ImageBitmap? {
+        if (coord.z > coord.style.maxNativeTileZoom) return null
+
         val diskKey = tileDiskKey(coord)
         val cachedBytes = PlatformTileDiskCache.readTile(diskKey)
-        if (cachedBytes != null && cachedBytes.isNotEmpty()) {
+        if (cachedBytes != null && cachedBytes.isNotEmpty() && !isNoDataPlaceholderTile(cachedBytes, coord.z)) {
             val cachedBitmap = runCatching {
                 withContext(Dispatchers.Default) {
                     cachedBytes.decodeToImageBitmap()
@@ -219,6 +244,9 @@ object MapTileLoader {
                 val bytes = response.readRawBytes()
                 if (bytes.isEmpty()) {
                     error("Resposta vazia")
+                }
+                if (isNoDataPlaceholderTile(bytes, coord.z)) {
+                    error("Tile sem dados neste zoom")
                 }
                 val bitmap = withContext(Dispatchers.Default) {
                     bytes.decodeToImageBitmap()
@@ -270,6 +298,11 @@ object MapTileLoader {
             }
             MapBaseStyle.DETAILED_STREETS -> if (coord.isOverlay) {
                 emptyList()
+            } else if (coord.z >= 19) {
+                listOf(
+                    "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png",
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+                )
             } else {
                 listOf(
                     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",

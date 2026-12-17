@@ -47,7 +47,7 @@ import kotlin.math.*
 
 private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
 private const val MIN_MAP_ZOOM = 3.5f
-private const val MAX_MAP_ZOOM = 18.0f
+private const val MAX_MAP_ZOOM = 18.5f
 
 private fun lonToMercatorX(lon: Double): Double = (lon + 180.0) / 360.0
 
@@ -156,6 +156,9 @@ fun InteractiveRoadMapCanvas(
     alternativeMeetingPoints: List<MeetingPointSuggestion> = emptyList(),
     isPickingLocationOnMap: Boolean = false,
     onMapLocationPicked: ((LatLng) -> Unit)? = null,
+    isNavigating: Boolean = false,
+    navigationPolyline: List<LatLng> = emptyList(),
+    nextManeuverPoint: LatLng? = null,
     interactiveGestures: Boolean = true,
     showMapControls: Boolean = true,
     onSelectParticipant: (String) -> Unit,
@@ -165,7 +168,11 @@ fun InteractiveRoadMapCanvas(
     val themeDefaultStyle = if (colors.isDark) MapBaseStyle.UBER_DARK else MapBaseStyle.UBER_LIGHT
     val density = LocalDensity.current.density
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
-    val centerRatio = if (showMapControls) 0.42f else 0.50f
+    val centerRatio = when {
+        isNavigating -> 0.56f
+        showMapControls -> 0.42f
+        else -> 0.50f
+    }
 
     var cameraLat by remember { mutableStateOf((originCoordinates.latitude + destinationCoordinates.latitude) / 2.0) }
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
@@ -176,7 +183,7 @@ fun InteractiveRoadMapCanvas(
     val mapStyle = manualStyleOverride ?: themeDefaultStyle
 
     val tileRevision = MapTileLoader.revision
-    val tileZ = mapZoom.roundToInt().coerceIn(3, 18)
+    val tileZ = mapZoom.roundToInt().coerceIn(3, mapStyle.maxNativeTileZoom)
     val tileBounds = remember(cameraLat, cameraLon, mapZoom, viewportSize, density, tileZ, centerRatio) {
         if (viewportSize.width <= 0 || viewportSize.height <= 0) {
             null
@@ -282,6 +289,17 @@ fun InteractiveRoadMapCanvas(
     }
 
     val selfParticipant = participants.firstOrNull { it.isCurrentUser }
+    LaunchedEffect(isNavigating) {
+        if (isNavigating) {
+            isFollowingSelf = true
+            selfParticipant?.let { self ->
+                cameraLat = self.location.latitude
+                cameraLon = self.location.longitude
+            }
+            mapZoom = 16.4f
+        }
+    }
+
     LaunchedEffect(isFollowingSelf, selfParticipant?.location) {
         if (isFollowingSelf && selfParticipant != null) {
             cameraLat = selfParticipant.location.latitude
@@ -585,16 +603,57 @@ fun InteractiveRoadMapCanvas(
                     lineTo(off.x, off.y)
                 }
             }
-            drawPath(
-                path = routePath,
-                color = routeOutlineColor.copy(alpha = 0.88f),
-                style = Stroke(width = 9.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = routePath,
-                color = mapTeal,
-                style = Stroke(width = 5.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
+            val hasNavActivePolyline = isNavigating && navigationPolyline.size >= 2
+            if (hasNavActivePolyline) {
+                // Rota já percorrida / contexto sutil
+                drawPath(
+                    path = routePath,
+                    color = mapTeal.copy(alpha = 0.28f),
+                    style = Stroke(width = 6.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                val navPath = Path().apply {
+                    val firstPt = toScreen(navigationPolyline.first())
+                    moveTo(firstPt.x, firstPt.y)
+                    navigationPolyline.drop(1).forEach { pt ->
+                        val off = toScreen(pt)
+                        lineTo(off.x, off.y)
+                    }
+                }
+                drawPath(
+                    path = navPath,
+                    color = routeOutlineColor.copy(alpha = 0.90f),
+                    style = Stroke(width = 11.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = navPath,
+                    color = mapTeal,
+                    style = Stroke(width = 6.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                if (nextManeuverPoint != null) {
+                    val manScreen = toScreen(nextManeuverPoint)
+                    drawCircle(
+                        color = routeOutlineColor,
+                        radius = 9.0f,
+                        center = manScreen
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = 5.5f,
+                        center = manScreen
+                    )
+                }
+            } else {
+                drawPath(
+                    path = routePath,
+                    color = routeOutlineColor.copy(alpha = 0.88f),
+                    style = Stroke(width = 9.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                drawPath(
+                    path = routePath,
+                    color = mapTeal,
+                    style = Stroke(width = 5.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
 
             // Ponto discreto de Origem na rota
             val originScreen = toScreen(originCoordinates)
@@ -736,8 +795,8 @@ fun InteractiveRoadMapCanvas(
             }
         }
 
-        // Rótulo da Parada Intermediária no mapa quando configurada
-        if (intermediateStopCoordinates != null && viewportSize.width > 0) {
+        // Rótulo da Parada Intermediária no mapa quando visível na área segura
+        if (intermediateStopCoordinates != null && viewportSize.width > 0 && viewportSize.height > 0) {
             val stopOffset = projectToScreen(
                 point = intermediateStopCoordinates,
                 cameraLat = cameraLat,
@@ -748,31 +807,39 @@ fun InteractiveRoadMapCanvas(
                 density = density,
                 verticalCenterRatio = centerRatio
             )
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (stopOffset.x - 14 * density).roundToInt(),
-                            y = (stopOffset.y - 32 * density).roundToInt()
-                        )
-                    }
-                    .shadow(3.dp, RoundedCornerShape(8.dp))
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface.copy(alpha = 0.94f))
-                    .border(1.dp, colors.warmAccent, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp)
-            ) {
-                Text(
-                    text = "Parada: ${(intermediateStopName ?: "Intermediária").substringBefore(",")}",
-                    color = colors.warmAccent,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            val stopVisible = stopOffset.x in (8f * density)..(viewportSize.width - 8f * density) &&
+                stopOffset.y in (96f * density)..(viewportSize.height - 120f * density)
+            if (stopVisible) {
+                val maxStopX = (viewportSize.width - 148f * density).coerceAtLeast(8f * density)
+                val clampedStopX = (stopOffset.x - 14 * density).coerceIn(8f * density, maxStopX)
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = clampedStopX.roundToInt(),
+                                y = (stopOffset.y - 32 * density).roundToInt()
+                            )
+                        }
+                        .shadow(3.dp, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface.copy(alpha = 0.94f))
+                        .border(1.dp, colors.warmAccent, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        text = "Parada: ${(intermediateStopName ?: "Intermediária").substringBefore(",")}",
+                        color = colors.warmAccent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
 
-        // Pino geográfico do Ponto de Reencontro quando sugerido/confirmado
-        if (meetingPointCoordinates != null && viewportSize.width > 0) {
+        // Pino geográfico do Ponto de Reencontro quando visível na área segura
+        if (meetingPointCoordinates != null && viewportSize.width > 0 && viewportSize.height > 0) {
             val mpOffset = projectToScreen(
                 point = meetingPointCoordinates,
                 cameraLat = cameraLat,
@@ -783,34 +850,43 @@ fun InteractiveRoadMapCanvas(
                 density = density,
                 verticalCenterRatio = centerRatio
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.offset {
-                    IntOffset(
-                        x = (mpOffset.x - 14 * density).roundToInt(),
-                        y = (mpOffset.y - 34 * density).roundToInt()
-                    )
-                }
-            ) {
-                Box(
-                    modifier = Modifier
-                        .shadow(3.dp, RoundedCornerShape(8.dp))
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surface.copy(alpha = 0.95f))
-                        .border(1.dp, colors.accent, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+            val mpVisible = mpOffset.x in (8f * density)..(viewportSize.width - 8f * density) &&
+                mpOffset.y in (96f * density)..(viewportSize.height - 120f * density)
+            if (mpVisible) {
+                val maxMpX = (viewportSize.width - 156f * density).coerceAtLeast(8f * density)
+                val clampedMpX = (mpOffset.x - 14 * density).coerceIn(8f * density, maxMpX)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.offset {
+                        IntOffset(
+                            x = clampedMpX.roundToInt(),
+                            y = (mpOffset.y - 34 * density).roundToInt()
+                        )
+                    }
                 ) {
-                    Text(
-                        text = selectedMeetingPointName ?: "Ponto de Reencontro",
-                        color = colors.highlightText,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Box(
+                        modifier = Modifier
+                            .widthIn(max = 152.dp)
+                            .shadow(3.dp, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .border(1.dp, colors.accent, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
+                        Text(
+                            text = selectedMeetingPointName ?: "Ponto de Reencontro",
+                            color = colors.highlightText,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
 
-        // Pino geográfico limpo do Destino Final (padrão Uber/Fintech sem círculo neon gigante)
+        // Pino geográfico limpo do Destino Final (oculto se fora da área segura para não prender atrás da status bar)
         if (viewportSize.width > 0 && viewportSize.height > 0) {
             val destScreen = projectToScreen(
                 point = destinationCoordinates,
@@ -822,56 +898,63 @@ fun InteractiveRoadMapCanvas(
                 density = density,
                 verticalCenterRatio = centerRatio
             )
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = (destScreen.x - 13 * density).roundToInt(),
-                            y = (destScreen.y - 13 * density).roundToInt()
-                        )
-                    }
-                    .size(26.dp)
-                    .shadow(4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .border(2.dp, Color.White, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Flag,
-                    contentDescription = "Destino",
-                    tint = colors.onAccent,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
+            val isDestPinVisible = destScreen.x in (-24f * density)..(viewportSize.width + 24f * density) &&
+                destScreen.y in (-24f * density)..(viewportSize.height + 24f * density)
+            if (isDestPinVisible) {
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = (destScreen.x - 13 * density).roundToInt(),
+                                y = (destScreen.y - 13 * density).roundToInt()
+                            )
+                        }
+                        .size(26.dp)
+                        .shadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                        .border(2.dp, Color.White, CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Flag,
+                        contentDescription = "Destino",
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
 
-            val destLabelText = destinationName.ifBlank { "Destino" }
-            val maxLabelX = (viewportSize.width.toFloat() - 124f * density).coerceAtLeast(8f * density)
-            val clampedLabelX = (destScreen.x - 44f * density).coerceIn(8f * density, maxLabelX)
-            val clampedLabelY = (destScreen.y - 42f * density).coerceAtLeast(6f * density)
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            x = clampedLabelX.roundToInt(),
-                            y = clampedLabelY.roundToInt()
+                val isDestLabelVisible = destScreen.x in (12f * density)..(viewportSize.width - 12f * density) &&
+                    destScreen.y in (110f * density)..(viewportSize.height - 130f * density)
+                if (isDestLabelVisible) {
+                    val destLabelText = destinationName.ifBlank { "Destino" }
+                    val maxLabelX = (viewportSize.width.toFloat() - 136f * density).coerceAtLeast(8f * density)
+                    val clampedLabelX = (destScreen.x - 44f * density).coerceIn(8f * density, maxLabelX)
+                    Box(
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    x = clampedLabelX.roundToInt(),
+                                    y = (destScreen.y - 42f * density).roundToInt()
+                                )
+                            }
+                            .widthIn(max = 128.dp)
+                            .shadow(4.dp, RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = destLabelText,
+                            color = colors.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    .widthIn(max = 128.dp)
-                    .shadow(4.dp, RoundedCornerShape(8.dp))
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(colors.surface.copy(alpha = 0.95f))
-                    .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = destLabelText,
-                    color = colors.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                }
             }
 
             // Marcadores limpos dos veículos ancorados nas coordenadas LatLng reais
@@ -888,6 +971,7 @@ fun InteractiveRoadMapCanvas(
                 )
             }
             val clusterThresholdPx = 32f * density
+            val rightReservePx = if (showMapControls) 64f * density else 12f * density
             participants.forEachIndexed { index, p ->
                 val pScreen = baseOffsets[index]
                 var clusterRank = 0
@@ -908,6 +992,8 @@ fun InteractiveRoadMapCanvas(
                     0f
                 }
 
+                val markerCenterX = pScreen.x + overlapOffsetX
+                val markerCenterY = pScreen.y + overlapOffsetY
                 val isSeparated = p.status == ParticipantStatus.SEPARATED
                 val isFocused = focusedParticipantId == p.id
                 val hasActiveQuickAlert = p.quickStatus != null && !p.quickStatus.isArrival
@@ -917,80 +1003,89 @@ fun InteractiveRoadMapCanvas(
                     else -> colors.accent
                 }
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                // Círculo do veículo cravado exatamente na coordenada geográfica
+                Box(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (pScreen.x - 17 * density + overlapOffsetX).roundToInt(),
-                                y = (pScreen.y - 17 * density + overlapOffsetY).roundToInt()
+                                x = (markerCenterX - 17 * density).roundToInt(),
+                                y = (markerCenterY - 17 * density).roundToInt()
                             )
                         }
-                        .clickable { onSelectParticipant(p.id) }
+                        .size(34.dp)
+                        .shadow(4.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(colors.surface)
+                        .border(2.2.dp, ringColor, CircleShape)
+                        .clickable { onSelectParticipant(p.id) },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .shadow(4.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(colors.surface)
-                            .border(2.2.dp, ringColor, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = when {
-                                p.bearingDegrees != null -> Icons.Default.Navigation
-                                else -> Icons.Default.DirectionsCar
-                            },
-                            contentDescription = p.displayName,
-                            tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
-                            modifier = if (p.bearingDegrees != null) {
-                                Modifier.size(17.dp).rotate(p.bearingDegrees)
-                            } else {
-                                Modifier.size(18.dp)
-                            }
+                    Icon(
+                        imageVector = when {
+                            p.bearingDegrees != null -> Icons.Default.Navigation
+                            else -> Icons.Default.DirectionsCar
+                        },
+                        contentDescription = p.displayName,
+                        tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
+                        modifier = if (p.bearingDegrees != null) {
+                            Modifier.size(17.dp).rotate(p.bearingDegrees)
+                        } else {
+                            Modifier.size(18.dp)
+                        }
+                    )
+                }
+
+                // Badge do participante posicionado abaixo do ícone e protegido contra corte lateral/botões da direita
+                val maxBadgeX = (viewportSize.width.toFloat() - rightReservePx - 122f * density).coerceAtLeast(8f * density)
+                val badgeX = (markerCenterX - 52f * density).coerceIn(8f * density, maxBadgeX)
+                val badgeY = (markerCenterY + 21f * density).coerceIn(80f * density, viewportSize.height - 96f * density)
+                Box(
+                    modifier = Modifier
+                        .offset {
+                            IntOffset(
+                                x = badgeX.roundToInt(),
+                                y = badgeY.roundToInt()
+                            )
+                        }
+                        .widthIn(max = 128.dp)
+                        .shadow(3.dp, RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(colors.surface.copy(alpha = 0.94f))
+                        .border(
+                            if (isFocused) 1.5.dp else 1.dp,
+                            if (isFocused) ringColor else colors.borderStrong,
+                            RoundedCornerShape(8.dp)
                         )
-                    }
-
-                    Spacer(Modifier.width(5.dp))
-
-                    Box(
-                        modifier = Modifier
-                            .shadow(3.dp, RoundedCornerShape(8.dp))
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surface.copy(alpha = 0.94f))
-                            .border(
-                                if (isFocused) 1.5.dp else 1.dp,
-                                if (isFocused) ringColor else colors.borderStrong,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        .clickable { onSelectParticipant(p.id) }
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = p.displayName,
+                            color = colors.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (p.quickStatus != null) {
+                            Spacer(Modifier.width(5.dp))
                             Text(
-                                text = p.displayName,
-                                color = colors.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                                text = p.quickStatus.badgeText,
+                                color = if (p.quickStatus.isArrival) colors.accent else Color(0xFFF59E0B),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1
                             )
-                            if (p.quickStatus != null) {
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = p.quickStatus.badgeText,
-                                    color = if (p.quickStatus.isArrival) colors.accent else Color(0xFFF59E0B),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                            if (isSeparated) {
-                                Spacer(Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = "Afastado",
-                                    tint = colors.warmAccent,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                            }
+                        }
+                        if (isSeparated) {
+                            Spacer(Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = "Afastado",
+                                tint = colors.warmAccent,
+                                modifier = Modifier.size(12.dp)
+                            )
                         }
                     }
                 }

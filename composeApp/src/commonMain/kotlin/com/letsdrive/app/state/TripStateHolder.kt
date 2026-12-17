@@ -4,6 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.letsdrive.app.data.location.GeoSpatialCalculator
 import com.letsdrive.app.data.location.GpsSignalStatus
+import com.letsdrive.app.data.location.InAppNavigationEngine
+import com.letsdrive.app.data.location.LiveNavigationGuidance
+import com.letsdrive.app.data.location.NavigationStep
 import com.letsdrive.app.data.location.PlatformLocationTracker
 import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.data.model.ParticipantDto
@@ -106,6 +109,11 @@ data class AppUiState(
     val isPickingMeetingPointOnMap: Boolean = false,
     val isSupabaseConnected: Boolean = false,
     val supabaseProjectUrl: String = "",
+    val isInAppNavigationActive: Boolean = false,
+    val navigationTargetLabel: String = "",
+    val navigationTargetCoordinates: LatLng? = null,
+    val isRecalculatingNavigation: Boolean = false,
+    val liveGuidance: LiveNavigationGuidance? = null,
     val routeDraft: RouteDraft? = null,
     val currentTrip: Trip = SeparationDetector.buildTripState(
         origin = "",
@@ -146,6 +154,10 @@ class TripStateHolder(
     private var realtimeSyncJob: Job? = null
     private var meetingPointEnrichJob: Job? = null
     private var deviationRoutesJob: Job? = null
+    private var navRerouteJob: Job? = null
+    private var activeNavGeometry: List<LatLng> = emptyList()
+    private var activeNavSteps: List<NavigationStep> = emptyList()
+    private var lastNavRerouteMark: TimeMark? = null
     private val snapshotSyncMutex = Mutex()
     private val pendingUploadLocation = MutableStateFlow<UploadLocationPayload?>(null)
 
@@ -1374,6 +1386,7 @@ class TripStateHolder(
                     scheduleDeviationRoutesRefreshIfNeeded(updatedTrip)
                     checkAndDispatchSeparationNotification(updatedTrip)
                     checkAndDispatchConvoySignalNotifications(updatedTrip)
+                    refreshLiveNavigationIfActive(effectiveCoords, effectiveSpeed)
                 } else {
                     _uiState.update { state ->
                         state.copy(
@@ -1382,6 +1395,7 @@ class TripStateHolder(
                             gpsStatus = sample.status
                         )
                     }
+                    refreshLiveNavigationIfActive(effectiveCoords, effectiveSpeed)
                 }
 
                 if (sample.isHardwareGps && sampleCoords != null && !hasReverseGeocodedInitialGps) {
@@ -2801,12 +2815,158 @@ class TripStateHolder(
         }
     }
 
-    fun openExternalNavigationTo(coords: LatLng, label: String) {
-        PlatformShareAndQr.openExternalNavigation(
-            latitude = coords.latitude,
-            longitude = coords.longitude,
-            label = label
+    fun startInAppNavigation(targetCoords: LatLng? = null, targetLabel: String? = null) {
+        val state = _uiState.value
+        val activeTrip = state.currentTrip
+        val confirmedMp = if (state.confirmedMeetingPointName != null) {
+            activeTrip.suggestedMeetingPoints.firstOrNull()
+        } else {
+            null
+        }
+        val resolvedCoords = targetCoords
+            ?: confirmedMp?.coordinates
+            ?: activeTrip.destinationCoordinates
+        val resolvedLabel = (targetLabel ?: confirmedMp?.name ?: activeTrip.destinationName)
+            .ifBlank { "Destino" }
+
+        val userLoc = currentEffectiveUserLocation(state)
+        val userSpeed = currentEffectiveSpeedKmh(state)
+        val usingDestinationRoute = targetCoords == null && confirmedMp == null && activeTrip.routeGeometry.size >= 2
+        val initialGeom = if (usingDestinationRoute) {
+            activeTrip.routeGeometry
+        } else {
+            routeSearchService.buildFallbackRouteGeometry(userLoc, resolvedCoords)
+        }
+        val initialSteps = InAppNavigationEngine.buildFallbackSteps(initialGeom, resolvedLabel)
+        activeNavGeometry = initialGeom
+        activeNavSteps = initialSteps
+        lastNavRerouteMark = null
+
+        val initialGuidance = InAppNavigationEngine.evaluateGuidance(
+            userLocation = userLoc,
+            speedKmh = userSpeed,
+            targetLocation = resolvedCoords,
+            targetLabel = resolvedLabel,
+            routeGeometry = initialGeom,
+            steps = initialSteps
         )
+
+        _uiState.update {
+            it.copy(
+                isInAppNavigationActive = true,
+                navigationTargetLabel = resolvedLabel,
+                navigationTargetCoordinates = resolvedCoords,
+                isRecalculatingNavigation = true,
+                liveGuidance = initialGuidance,
+                focusedParticipantId = "u1",
+                focusRequestRevision = it.focusRequestRevision + 1
+            )
+        }
+        recalculateInAppNavigationRoute(force = true)
+    }
+
+    fun stopInAppNavigation() {
+        navRerouteJob?.cancel()
+        navRerouteJob = null
+        activeNavGeometry = emptyList()
+        activeNavSteps = emptyList()
+        lastNavRerouteMark = null
+        _uiState.update {
+            it.copy(
+                isInAppNavigationActive = false,
+                navigationTargetLabel = "",
+                navigationTargetCoordinates = null,
+                isRecalculatingNavigation = false,
+                liveGuidance = null
+            )
+        }
+    }
+
+    private fun refreshLiveNavigationIfActive(userLocation: LatLng, speedKmh: Int) {
+        val state = _uiState.value
+        if (!state.isInAppNavigationActive) return
+        val targetCoords = state.navigationTargetCoordinates ?: return
+        val targetLabel = state.navigationTargetLabel.ifBlank { "Destino" }
+        val geom = activeNavGeometry.ifEmpty { state.currentTrip.routeGeometry }
+
+        val guidance = InAppNavigationEngine.evaluateGuidance(
+            userLocation = userLocation,
+            speedKmh = speedKmh,
+            targetLocation = targetCoords,
+            targetLabel = targetLabel,
+            routeGeometry = geom,
+            steps = activeNavSteps
+        )
+
+        _uiState.update { current ->
+            if (!current.isInAppNavigationActive) current
+            else current.copy(liveGuidance = guidance)
+        }
+
+        if (guidance.isOffRouteForReroute) {
+            val elapsedMs = lastNavRerouteMark?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
+            if (elapsedMs >= 12_000L && navRerouteJob?.isActive != true) {
+                recalculateInAppNavigationRoute(force = false)
+            }
+        }
+    }
+
+    private fun recalculateInAppNavigationRoute(force: Boolean) {
+        val state = _uiState.value
+        if (!state.isInAppNavigationActive && !force) return
+        val targetCoords = state.navigationTargetCoordinates ?: return
+        val targetLabel = state.navigationTargetLabel.ifBlank { "Destino" }
+        val startLoc = currentEffectiveUserLocation(state)
+        val startSpeed = currentEffectiveSpeedKmh(state)
+
+        navRerouteJob?.cancel()
+        lastNavRerouteMark = TimeSource.Monotonic.markNow()
+        _uiState.update { it.copy(isRecalculatingNavigation = true) }
+
+        navRerouteJob = viewModelScope.launch {
+            val metrics = routeSearchService.calculateRouteByCoordinates(
+                originCoords = startLoc,
+                destCoords = targetCoords
+            )
+            val resolvedGeom = metrics.routeGeometry.ifEmpty {
+                routeSearchService.buildFallbackRouteGeometry(startLoc, targetCoords)
+            }
+            val resolvedSteps = metrics.navigationSteps.map { step ->
+                if (step.direction == com.letsdrive.app.data.location.ManeuverDirection.ARRIVE) {
+                    step.copy(
+                        instruction = "Chegada em $targetLabel",
+                        streetName = targetLabel
+                    )
+                } else {
+                    step
+                }
+            }.ifEmpty {
+                InAppNavigationEngine.buildFallbackSteps(resolvedGeom, targetLabel)
+            }
+
+            activeNavGeometry = resolvedGeom
+            activeNavSteps = resolvedSteps
+
+            val latestState = _uiState.value
+            if (!latestState.isInAppNavigationActive) return@launch
+            val currentLoc = currentEffectiveUserLocation(latestState)
+            val currentSpeed = currentEffectiveSpeedKmh(latestState)
+            val updatedGuidance = InAppNavigationEngine.evaluateGuidance(
+                userLocation = currentLoc,
+                speedKmh = currentSpeed,
+                targetLocation = targetCoords,
+                targetLabel = targetLabel,
+                routeGeometry = resolvedGeom,
+                steps = resolvedSteps
+            )
+            _uiState.update {
+                if (!it.isInAppNavigationActive) it
+                else it.copy(
+                    isRecalculatingNavigation = false,
+                    liveGuidance = updatedGuidance
+                )
+            }
+        }
     }
 
     @OptIn(ExperimentalTime::class)
@@ -2965,6 +3125,7 @@ class TripStateHolder(
         val finishedTrip = currentSnapshot.currentTrip
         val wasHost = currentSnapshot.isCurrentUserTripHost
 
+        stopInAppNavigation()
         stopRoomRealtimeSubscription()
         storageManager.clearActiveTripSession()
         activeRemoteTripId = null

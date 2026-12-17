@@ -42,11 +42,9 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Visual clean estilo Uber/Fintech**: suporte completo a **Tema Escuro, Claro e Sistema** (configurável em Ajustes) com barras do sistema integradas.
-            - **Seletor estruturado de veículo**: escolha **Marca + Modelo + Cor** com busca rápida ou opção *Outro* no Perfil e Cadastro.
-            - **Fluxo mais direto**: removidos os seletores de modo de uso (*Em movimento*, *Aguardando no local*, *A pé/Transporte*) para reduzir ruído visual.
-            - **Novo mapa minimalista**: estilo claro/escuro sincronizado com o tema do app, sem o círculo pontilhado gigante, com pinos limpos e folha inferior reorganizada.
-            - **Telas redesenhadas**: Início, Convite da Sala e Histórico com cartões de trajeto limpos e hierarquia clara.
+            - **Navegação Turn-by-Turn própria no app**: guiamento passo a passo com próxima manobra, distância, velocidade e recálculo automático direto no mapa do Let's Drive (sem sair para apps externos).
+            - **Zoom nítido sem tela cinza**: correção do nível máximo nativo de tiles (`z=16` com *overzoom* contínuo até `18.5`) e filtro automático de placeholders sem dados, além de rótulos protegidos contra cortes na borda e na barra de status.
+            - **Início mais limpo**: remoção da redundância entre *Para onde vamos?* e *Nova rota*, com atalho único para entrar por código/QR e destinos recentes.
           files: lets-drive.apk
           draft: false
           prerelease: false

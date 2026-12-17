@@ -192,9 +192,13 @@ fun App() {
                             )
                         },
                         onClearMeetingPoint = { stateHolder.clearConfirmedMeetingPoint() },
-                        onNavigateExternal = { coords, label ->
-                            stateHolder.openExternalNavigationTo(coords, label)
+                        isNavigating = uiState.isInAppNavigationActive,
+                        isRecalculatingNavigation = uiState.isRecalculatingNavigation,
+                        liveGuidance = uiState.liveGuidance,
+                        onStartNavigation = { coords, label ->
+                            stateHolder.startInAppNavigation(coords, label)
                         },
+                        onStopNavigation = { stateHolder.stopInAppNavigation() },
                         onSendQuickStatus = { status ->
                             stateHolder.sendQuickConvoyStatus(status)
                         },
@@ -227,9 +231,11 @@ fun App() {
                                     hasActiveTrip = uiState.currentTrip.inviteCode.isNotBlank(),
                                     activeTripCode = uiState.currentTrip.inviteCode,
                                     activeTripDestination = uiState.currentTrip.destinationName,
+                                    recentTrips = uiState.recentTrips,
                                     onSearchDestinationClick = { stateHolder.startNewRouteFlow() },
                                     onEnterCodeClick = { stateHolder.navigateTo(AppScreen.JOIN_CODE) },
                                     onOpenActiveMapClick = { stateHolder.navigateTo(AppScreen.SHARED_MAP) },
+                                    onRepeatTripClick = { item -> stateHolder.repeatHistoryTrip(item) },
                                     onNavigateMenu = { target -> stateHolder.navigateTo(target) }
                                 )
                             }

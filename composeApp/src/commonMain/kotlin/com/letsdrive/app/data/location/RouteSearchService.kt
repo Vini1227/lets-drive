@@ -35,7 +35,8 @@ data class RouteMetrics(
     val routeGeometry: List<LatLng> = emptyList(),
     val intermediateStopAddress: String? = null,
     val intermediateStopCoordinates: LatLng? = null,
-    val isRealRoadGeometry: Boolean = false
+    val isRealRoadGeometry: Boolean = false,
+    val navigationSteps: List<NavigationStep> = emptyList()
 )
 
 data class SafeRoadsidePoi(
@@ -544,7 +545,7 @@ class RouteSearchService {
         }
 
         val osrmResult = runCatching {
-            val url = "https://router.project-osrm.org/route/v1/driving/$waypoints?overview=full&geometries=geojson"
+            val url = "https://router.project-osrm.org/route/v1/driving/$waypoints?overview=full&geometries=geojson&steps=true"
             val body = httpClient.get(url).bodyAsText()
             val root = json.parseToJsonElement(body).jsonObject
             val firstRoute = root["routes"]?.jsonArray?.firstOrNull()?.jsonObject
@@ -563,13 +564,17 @@ class RouteSearchService {
                 }
                 .orEmpty()
 
-            val legSummary = firstRoute?.get("legs")
-                ?.jsonArray
+            val legsArray = firstRoute?.get("legs")?.jsonArray
+            val legSummary = legsArray
                 ?.mapNotNull { leg ->
                     leg.jsonObject["summary"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
                 }
                 ?.joinToString(" -> ")
                 ?.takeIf { it.isNotBlank() }
+
+            val resolvedGeometry = geometry.ifEmpty { buildFallbackRouteGeometry(originCoords, destCoords, stopCoords) }
+            val parsedSteps = InAppNavigationEngine.parseOsrmSteps(legsArray, "Destino")
+                .ifEmpty { InAppNavigationEngine.buildFallbackSteps(resolvedGeometry, "Destino") }
 
             if (distMeters != null && durationSeconds != null) {
                 val distKm = ((distMeters / 1000.0) * 10.0).roundToInt() / 10.0
@@ -580,10 +585,11 @@ class RouteSearchService {
                     mainHighwayName = legSummary ?: "Rota sugerida",
                     destinationCoordinates = destCoords,
                     originCoordinates = originCoords,
-                    routeGeometry = geometry.ifEmpty { buildFallbackRouteGeometry(originCoords, destCoords, stopCoords) },
+                    routeGeometry = resolvedGeometry,
                     intermediateStopAddress = stopAddress,
                     intermediateStopCoordinates = stopCoords,
-                    isRealRoadGeometry = geometry.isNotEmpty()
+                    isRealRoadGeometry = geometry.isNotEmpty(),
+                    navigationSteps = parsedSteps
                 )
             } else null
         }.onFailure {
@@ -604,15 +610,17 @@ class RouteSearchService {
         }
         val roadKm = ((directKm * 1.22) * 10.0).roundToInt() / 10.0
         val etaMin = GeoSpatialCalculator.estimateEtaMinutes(roadKm, speedKmh = 75)
+        val fallbackGeom = buildFallbackRouteGeometry(originCoords, destCoords, stopCoords)
         return RouteMetrics(
             distanceKm = roadKm.coerceAtLeast(1.5),
             durationMinutes = etaMin.coerceAtLeast(3),
             mainHighwayName = if (stopCoords != null) "Rota com parada intermediária" else "Trajeto principal",
             destinationCoordinates = destCoords,
             originCoordinates = originCoords,
-            routeGeometry = buildFallbackRouteGeometry(originCoords, destCoords, stopCoords),
+            routeGeometry = fallbackGeom,
             intermediateStopAddress = stopAddress,
-            intermediateStopCoordinates = stopCoords
+            intermediateStopCoordinates = stopCoords,
+            navigationSteps = InAppNavigationEngine.buildFallbackSteps(fallbackGeom, "Destino")
         )
     }
 

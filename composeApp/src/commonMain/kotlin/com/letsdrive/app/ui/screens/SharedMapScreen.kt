@@ -1,6 +1,7 @@
 package com.letsdrive.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,11 +21,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GpsSignalStatus
+import com.letsdrive.app.data.location.LiveNavigationGuidance
+import com.letsdrive.app.data.location.ManeuverDirection
 import com.letsdrive.app.model.ConvoyQuickStatus
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
@@ -64,7 +68,11 @@ fun SharedMapScreen(
     onConfirmMeetingPointOption: (MeetingPointSuggestion) -> Unit = {},
     onConfirmMeetingPoint: (String) -> Unit = {},
     onClearMeetingPoint: () -> Unit = {},
-    onNavigateExternal: (LatLng, String) -> Unit = { _, _ -> },
+    isNavigating: Boolean = false,
+    isRecalculatingNavigation: Boolean = false,
+    liveGuidance: LiveNavigationGuidance? = null,
+    onStartNavigation: (LatLng?, String?) -> Unit = { _, _ -> },
+    onStopNavigation: () -> Unit = {},
     onSendQuickStatus: (ConvoyQuickStatus) -> Unit = {},
     onCompleteTrip: () -> Unit = {},
     onCancelTrip: () -> Unit = {},
@@ -107,6 +115,9 @@ fun SharedMapScreen(
                 selectedMeetingPointIdInModal = "mp-custom"
                 showMeetingPointModal = true
             },
+            isNavigating = isNavigating,
+            navigationPolyline = liveGuidance?.activePolyline ?: emptyList(),
+            nextManeuverPoint = liveGuidance?.currentStep?.maneuverLocation,
             onSelectParticipant = { id ->
                 onFocusParticipant(id)
                 isSheetExpanded = true
@@ -122,11 +133,24 @@ fun SharedMapScreen(
                 .statusBarsPadding()
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (isNavigating && liveGuidance != null) {
+                val selfNavSpeedKmh = trip.participants.firstOrNull { it.isCurrentUser }?.speedKmh ?: 0
+                InAppTurnByTurnBanner(
+                    guidance = liveGuidance,
+                    isRecalculating = isRecalculatingNavigation,
+                    speedKmh = selfNavSpeedKmh,
+                    onStopNavigation = onStopNavigation,
+                    onOpenMeetingPoints = {
+                        onRequestMeetingPoints()
+                        showMeetingPointModal = true
+                    }
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -255,6 +279,7 @@ fun SharedMapScreen(
                         )
                     )
                 }
+            }
             }
 
             AnimatedVisibility(visible = isPickingMeetingPointOnMap) {
@@ -387,19 +412,19 @@ fun SharedMapScreen(
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(colors.accentSoft)
                                     .clickable {
-                                        onNavigateExternal(activeMp.coordinates, activeMp.name)
+                                        onStartNavigation(activeMp.coordinates, activeMp.name)
                                     }
                                     .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Navigation,
-                                    contentDescription = "Navegar",
+                                    contentDescription = "Guiar no mapa",
                                     tint = colors.highlightText,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "Ir",
+                                    text = "Guiar",
                                     color = colors.highlightText,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -652,27 +677,39 @@ fun SharedMapScreen(
                         val isSelfStale = selfParticipant != null &&
                             selfParticipant.role != ParticipantRole.STATIONARY_HOST &&
                             selfParticipant.lastUpdatedSecondsAgo > 60
-                        val metaLine = buildList {
-                            add("${trip.participants.size} na sala")
-                            if (selfParticipant != null && selfParticipant.role != ParticipantRole.STATIONARY_HOST) {
-                                if (selfParticipant.distanceToDestinationKm > 0.0) {
-                                    add("${selfParticipant.distanceToDestinationKm} km")
+                        val metaLine = if (isNavigating && liveGuidance != null) {
+                            buildList {
+                                add("${liveGuidance.remainingDistanceKm} km")
+                                add(
+                                    if (liveGuidance.hasArrived) "Chegou"
+                                    else "${liveGuidance.remainingEtaMinutes} min"
+                                )
+                                add("${trip.participants.size} na sala")
+                                add("Navegando no app")
+                            }.joinToString(" • ")
+                        } else {
+                            buildList {
+                                add("${trip.participants.size} na sala")
+                                if (selfParticipant != null && selfParticipant.role != ParticipantRole.STATIONARY_HOST) {
+                                    if (selfParticipant.distanceToDestinationKm > 0.0) {
+                                        add("${selfParticipant.distanceToDestinationKm} km")
+                                    }
+                                    if (selfParticipant.etaMinutes > 0) {
+                                        add("${selfParticipant.etaMinutes} min")
+                                    }
                                 }
-                                if (selfParticipant.etaMinutes > 0) {
-                                    add("${selfParticipant.etaMinutes} min")
+                                if (!trip.intermediateStopAddress.isNullOrBlank()) {
+                                    add("Parada: ${trip.intermediateStopAddress.substringBefore(",")}")
                                 }
-                            }
-                            if (!trip.intermediateStopAddress.isNullOrBlank()) {
-                                add("Parada: ${trip.intermediateStopAddress.substringBefore(",")}")
-                            }
-                            add(
-                                when {
-                                    isSelfStale -> "GPS sem sinal"
-                                    isHardwareGpsActive -> "GPS ativo"
-                                    else -> "Sincronizado"
-                                }
-                            )
-                        }.joinToString(" • ")
+                                add(
+                                    when {
+                                        isSelfStale -> "GPS sem sinal"
+                                        isHardwareGpsActive -> "GPS ativo"
+                                        else -> "Sincronizado"
+                                    }
+                                )
+                            }.joinToString(" • ")
+                        }
                         Text(
                             text = metaLine,
                             color = colors.textSecondary,
@@ -688,6 +725,30 @@ fun SharedMapScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        if (!isNavigating) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(colors.accent)
+                                    .clickable { onStartNavigation(null, null) }
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = "Navegar pelo app",
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Navegar",
+                                    color = colors.onAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                         if (headerSelf?.role != ParticipantRole.STATIONARY_HOST) {
                             val hasOwnSignal = ownQuickSignal != null
                             Row(
@@ -890,30 +951,34 @@ fun SharedMapScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            if (navTargetMp != null) {
-                                onNavigateExternal(navTargetMp.coordinates, navTargetMp.name)
+                            if (isNavigating) {
+                                onStopNavigation()
+                            } else if (navTargetMp != null) {
+                                onStartNavigation(navTargetMp.coordinates, navTargetMp.name)
+                                isSheetExpanded = false
                             } else {
-                                onNavigateExternal(trip.destinationCoordinates, trip.destinationName)
+                                onStartNavigation(trip.destinationCoordinates, trip.destinationName)
+                                isSheetExpanded = false
                             }
                         },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
+                        border = BorderStroke(1.dp, if (isNavigating) colors.warmAccent else colors.borderStrong),
                         shape = RoundedCornerShape(12.dp),
                         modifier = Modifier.fillMaxWidth().height(42.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Navigation,
+                            imageVector = if (isNavigating) Icons.Default.Close else Icons.Default.Navigation,
                             contentDescription = null,
-                            tint = colors.highlightText,
+                            tint = if (isNavigating) colors.warmAccent else colors.highlightText,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = if (navTargetMp != null) {
-                                "Navegar ao Reencontro (Maps / Waze)"
-                            } else {
-                                "Navegar ao Destino (Maps / Waze)"
+                            text = when {
+                                isNavigating -> "Encerrar Navegação Guiada"
+                                navTargetMp != null -> "Iniciar Navegação até o Reencontro"
+                                else -> "Iniciar Navegação Guiada"
                             },
-                            color = colors.highlightText,
+                            color = if (isNavigating) colors.warmAccent else colors.highlightText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1146,9 +1211,10 @@ fun SharedMapScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    onNavigateExternal(selectedMp.coordinates, selectedMp.name)
+                                    showMeetingPointModal = false
+                                    onStartNavigation(selectedMp.coordinates, selectedMp.name)
                                 },
-                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
+                                border = BorderStroke(1.dp, colors.borderStrong),
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
@@ -1159,7 +1225,7 @@ fun SharedMapScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Navegar (Maps / Waze)", color = colors.highlightText, fontWeight = FontWeight.Bold)
+                                Text("Guiar no Mapa", color = colors.highlightText, fontWeight = FontWeight.Bold)
                             }
                         } else {
                             TextButton(
@@ -1173,5 +1239,145 @@ fun SharedMapScreen(
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun InAppTurnByTurnBanner(
+    guidance: LiveNavigationGuidance,
+    isRecalculating: Boolean,
+    speedKmh: Int,
+    onStopNavigation: () -> Unit,
+    onOpenMeetingPoints: () -> Unit
+) {
+    val colors = LetsDriveThemeTokens.colors
+    val bannerBg = if (colors.isDark) Color(0xFF0E141B) else Color(0xFF0F172A)
+    val bannerSurface = Color(0xFF1A2230)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = bannerBg.copy(alpha = 0.97f),
+        border = BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.75f)),
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = maneuverIconFor(guidance.currentStep.direction),
+                        contentDescription = guidance.currentStep.instruction,
+                        tint = colors.onAccent,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+
+                Spacer(Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = guidance.formattedDistanceToManeuver,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = guidance.currentStep.instruction,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        onClick = onStopNavigation,
+                        shape = RoundedCornerShape(10.dp),
+                        color = bannerSurface
+                    ) {
+                        Text(
+                            text = "Sair",
+                            color = Color(0xFFF87171),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                    Text(
+                        text = "${speedKmh.coerceAtLeast(0)} km/h",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+
+            val nextStep = guidance.nextStep
+            if (isRecalculating || nextStep != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bannerSurface)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = when {
+                            isRecalculating -> "Recalculando rota no app..."
+                            nextStep != null -> "Depois: ${nextStep.instruction}"
+                            else -> ""
+                        },
+                        color = if (isRecalculating) colors.accent else Color(0xFFCBD5E1),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Text(
+                        text = "Reencontro",
+                        color = colors.accent,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { onOpenMeetingPoints() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun maneuverIconFor(direction: ManeuverDirection): ImageVector {
+    return when (direction) {
+        ManeuverDirection.DEPART -> Icons.Default.Navigation
+        ManeuverDirection.STRAIGHT -> Icons.Default.Straight
+        ManeuverDirection.SLIGHT_RIGHT -> Icons.Default.TurnSlightRight
+        ManeuverDirection.TURN_RIGHT -> Icons.Default.TurnRight
+        ManeuverDirection.SHARP_RIGHT -> Icons.Default.TurnSharpRight
+        ManeuverDirection.SLIGHT_LEFT -> Icons.Default.TurnSlightLeft
+        ManeuverDirection.TURN_LEFT -> Icons.Default.TurnLeft
+        ManeuverDirection.SHARP_LEFT -> Icons.Default.TurnSharpLeft
+        ManeuverDirection.UTURN -> Icons.Default.UTurnLeft
+        ManeuverDirection.ROUNDABOUT -> Icons.Default.RoundaboutLeft
+        ManeuverDirection.ARRIVE -> Icons.Default.Flag
     }
 }
