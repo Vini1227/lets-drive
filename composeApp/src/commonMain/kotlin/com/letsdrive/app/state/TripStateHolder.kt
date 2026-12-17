@@ -1284,8 +1284,8 @@ class TripStateHolder(
                     if (!_uiState.value.isSharingLocation) return@collect
 
                     val elapsedMs = lastUploadMark?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
-                    if (!payload.immediate && elapsedMs < 3000L) {
-                        delay((3000L - elapsedMs).coerceAtLeast(50L))
+                    if (!payload.immediate && elapsedMs < 1500L) {
+                        delay((1500L - elapsedMs).coerceAtLeast(50L))
                         val latest = pendingUploadLocation.value
                         if (
                             latest != null &&
@@ -1305,7 +1305,7 @@ class TripStateHolder(
         }
 
         viewModelScope.launch {
-            locationTracker.observeLocationUpdates(intervalMs = 2500L).collect { sample ->
+            locationTracker.observeLocationUpdates(intervalMs = 750L).collect { sample ->
                 telemetryTick++
                 val currentState = _uiState.value
                 val sampleCoords = sample.coordinates

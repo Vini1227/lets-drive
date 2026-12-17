@@ -17,6 +17,12 @@ import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.letsdrive.app.MainActivity
 
 /**
@@ -34,7 +40,16 @@ class ActiveTripLocationService : Service() {
     }
 
     private var locationManager: LocationManager? = null
+    private var fusedClient: FusedLocationProviderClient? = null
     private var isListening = false
+    private var isFusedListening = false
+
+    private val fusedCallback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+            val loc = result.lastLocation ?: return
+            AndroidLocationHolder.emitServiceLocation(loc)
+        }
+    }
 
     private val listener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -102,7 +117,7 @@ class ActiveTripLocationService : Service() {
                     if (mgr.getProvider(provider) != null) {
                         mgr.requestLocationUpdates(
                             provider,
-                            2500L,
+                            1000L,
                             0f,
                             listener,
                             Looper.getMainLooper()
@@ -112,6 +127,19 @@ class ActiveTripLocationService : Service() {
             }
         }.onFailure {
             isListening = false
+        }
+
+        if (!isFusedListening) {
+            runCatching {
+                val client = (fusedClient ?: LocationServices.getFusedLocationProviderClient(this))
+                    .also { fusedClient = it }
+                val req = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1000L)
+                    .setMinUpdateIntervalMillis(500L)
+                    .setMinUpdateDistanceMeters(0f)
+                    .build()
+                client.requestLocationUpdates(req, fusedCallback, Looper.getMainLooper())
+                isFusedListening = true
+            }
         }
     }
 
@@ -156,6 +184,12 @@ class ActiveTripLocationService : Service() {
     }
 
     private fun unregisterLocationUpdates() {
+        if (isFusedListening) {
+            runCatching {
+                fusedClient?.removeLocationUpdates(fusedCallback)
+            }
+            isFusedListening = false
+        }
         if (isListening) {
             runCatching {
                 locationManager?.removeUpdates(listener)

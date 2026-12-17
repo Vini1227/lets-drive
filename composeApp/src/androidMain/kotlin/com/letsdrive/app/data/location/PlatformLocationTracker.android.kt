@@ -10,6 +10,12 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import com.letsdrive.app.model.LatLng
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -137,11 +143,26 @@ actual class PlatformLocationTracker actual constructor() {
     actual fun observeLocationUpdates(intervalMs: Long): Flow<LocationSample> = callbackFlow {
         val context = AndroidLocationHolder.appContext
         val locationManager = context?.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val fusedClient: FusedLocationProviderClient? = context?.let {
+            runCatching { LocationServices.getFusedLocationProviderClient(it) }.getOrNull()
+        }
 
         var listenerRegistered = false
+        var fusedRegistered = false
         var receivedRealFix = false
         var lastDirectEmitMark: TimeMark? = null
         var lastDirectCoords: LatLng? = null
+
+        val fusedCallback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                receivedRealFix = true
+                val sample = AndroidLocationHolder.toLocationSample(loc)
+                lastDirectEmitMark = TimeSource.Monotonic.markNow()
+                lastDirectCoords = sample.coordinates
+                trySend(sample)
+            }
+        }
 
         fun isAnyProviderEnabled(): Boolean {
             val mgr = locationManager ?: return false
@@ -283,6 +304,31 @@ actual class PlatformLocationTracker actual constructor() {
             }.onFailure {
                 listenerRegistered = false
             }
+
+            if (!fusedRegistered && fusedClient != null) {
+                runCatching {
+                    val reqInterval = intervalMs.coerceIn(400L, 800L)
+                    val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, reqInterval)
+                        .setMinUpdateIntervalMillis(350L)
+                        .setMinUpdateDistanceMeters(0f)
+                        .build()
+                    fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
+                        if (lastLoc != null && !receivedRealFix) {
+                            receivedRealFix = true
+                            val sample = AndroidLocationHolder.toLocationSample(lastLoc)
+                            lastDirectEmitMark = TimeSource.Monotonic.markNow()
+                            lastDirectCoords = sample.coordinates
+                            trySend(sample)
+                        }
+                    }
+                    fusedClient.requestLocationUpdates(
+                        request,
+                        fusedCallback,
+                        Looper.getMainLooper()
+                    )
+                    fusedRegistered = true
+                }
+            }
         }
 
         val permissionWatcher = launch {
@@ -309,6 +355,9 @@ actual class PlatformLocationTracker actual constructor() {
         awaitClose {
             permissionWatcher.cancel()
             serviceWatcher.cancel()
+            if (fusedRegistered) {
+                runCatching { fusedClient?.removeLocationUpdates(fusedCallback) }
+            }
             runCatching {
                 locationManager?.removeUpdates(listener)
             }

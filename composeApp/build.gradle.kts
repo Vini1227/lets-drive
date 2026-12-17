@@ -25,6 +25,8 @@ val generateBuildKonfig = tasks.register("generateBuildKonfig") {
     val envKey = System.getenv("SUPABASE_ANON_KEY").orEmpty()
     inputs.property("envUrl", envUrl)
     inputs.property("envKey", envKey)
+    val envMapboxToken = System.getenv("MAPBOX_ACCESS_TOKEN").orEmpty()
+    inputs.property("envMapboxToken", envMapboxToken)
 
     doLast {
         val props = Properties()
@@ -33,6 +35,7 @@ val generateBuildKonfig = tasks.register("generateBuildKonfig") {
         }
         val supabaseUrl = props.getProperty("SUPABASE_URL")?.trim()?.takeIf { it.isNotEmpty() } ?: envUrl
         val supabaseAnonKey = props.getProperty("SUPABASE_ANON_KEY")?.trim()?.takeIf { it.isNotEmpty() } ?: envKey
+        val mapboxAccessToken = props.getProperty("MAPBOX_ACCESS_TOKEN")?.trim()?.takeIf { it.isNotEmpty() } ?: envMapboxToken
 
         fun escapeKotlinLiteral(value: String): String =
             value.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
@@ -46,6 +49,7 @@ val generateBuildKonfig = tasks.register("generateBuildKonfig") {
             |object BuildKonfig {
             |    const val SUPABASE_URL: String = "${escapeKotlinLiteral(supabaseUrl)}"
             |    const val SUPABASE_ANON_KEY: String = "${escapeKotlinLiteral(supabaseAnonKey)}"
+            |    const val MAPBOX_ACCESS_TOKEN: String = "${escapeKotlinLiteral(mapboxAccessToken)}"
             |}
             |""".trimMargin()
         )
@@ -89,6 +93,8 @@ kotlin {
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.ktor.client.okhttp)
             implementation(libs.play.services.code.scanner)
+            implementation(libs.mapbox.maps.android)
+            implementation(libs.play.services.location)
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
@@ -145,8 +151,8 @@ android {
         applicationId = "com.letsdrive.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 6
-        versionName = "1.2.1"
+        versionCode = 7
+        versionName = "1.3.0"
     }
     packaging {
         resources {

@@ -15,6 +15,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,6 +38,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GeoSpatialCalculator
+import com.letsdrive.app.data.location.SmoothVehicleMotion
+import com.letsdrive.app.data.location.SmoothedParticipantPose
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
@@ -165,8 +168,97 @@ fun InteractiveRoadMapCanvas(
     modifier: Modifier = Modifier
 ) {
     val colors = LetsDriveThemeTokens.colors
-    val themeDefaultStyle = if (colors.isDark) MapBaseStyle.UBER_DARK else MapBaseStyle.UBER_LIGHT
     val density = LocalDensity.current.density
+    val currentParticipants by rememberUpdatedState(participants)
+    val currentGeometry by rememberUpdatedState(routeGeometry)
+    val currentNavPolyline by rememberUpdatedState(navigationPolyline)
+    val currentIsNavigating by rememberUpdatedState(isNavigating)
+
+    // Loop contínuo a 60 FPS para suavizar movimento e fazer map-matching na rota
+    var smoothedPoses by remember { mutableStateOf<Map<String, SmoothedParticipantPose>>(emptyMap()) }
+    LaunchedEffect(participants.isNotEmpty()) {
+        if (participants.isEmpty()) {
+            smoothedPoses = emptyMap()
+            return@LaunchedEffect
+        }
+        var lastFrameNs = 0L
+        while (true) {
+            withFrameNanos { frameNs ->
+                val dtSec = if (lastFrameNs == 0L) 0.016f else ((frameNs - lastFrameNs) / 1_000_000_000f).coerceIn(0.004f, 0.1f)
+                lastFrameNs = frameNs
+
+                val list = currentParticipants
+                val snapLine = if (currentIsNavigating && currentNavPolyline.size >= 2) {
+                    currentNavPolyline
+                } else {
+                    currentGeometry
+                }
+                val prevMap = smoothedPoses
+                val nextMap = HashMap<String, SmoothedParticipantPose>(list.size)
+                var changed = prevMap.size != list.size
+
+                for (p in list) {
+                    val (targetLoc, snappedBearing) = if (p.isCurrentUser && snapLine.size >= 2 && p.speedKmh >= 3) {
+                        val (snapped, segBearing) = SmoothVehicleMotion.projectOntoPolyline(p.location, snapLine, maxSnapMeters = 24.0)
+                        snapped to (p.bearingDegrees ?: segBearing)
+                    } else {
+                        p.location to p.bearingDegrees
+                    }
+                    val targetPose = SmoothedParticipantPose(targetLoc, snappedBearing)
+                    val prev = prevMap[p.id]
+                    val stepped = SmoothVehicleMotion.stepTowardTarget(
+                        current = prev,
+                        target = targetPose,
+                        dtSeconds = dtSec,
+                        smoothingRate = if (p.isCurrentUser) 8.5f else 5.5f
+                    )
+                    nextMap[p.id] = stepped
+                    if (prev == null ||
+                        abs(prev.location.latitude - stepped.location.latitude) > 1e-7 ||
+                        abs(prev.location.longitude - stepped.location.longitude) > 1e-7 ||
+                        prev.bearingDegrees != stepped.bearingDegrees
+                    ) {
+                        changed = true
+                    }
+                }
+                if (changed) {
+                    smoothedPoses = nextMap
+                }
+            }
+        }
+    }
+
+    if (isNativeVectorMapAvailable()) {
+        NativeVectorMapView(
+            participants = participants,
+            smoothedPoses = smoothedPoses,
+            focusedParticipantId = focusedParticipantId,
+            focusRequestRevision = focusRequestRevision,
+            selectedMeetingPointName = selectedMeetingPointName,
+            destinationName = destinationName,
+            originCoordinates = originCoordinates,
+            destinationCoordinates = destinationCoordinates,
+            intermediateStopName = intermediateStopName,
+            intermediateStopCoordinates = intermediateStopCoordinates,
+            routeGeometry = routeGeometry,
+            meetingPointCoordinates = meetingPointCoordinates,
+            deviationRoutesByParticipant = deviationRoutesByParticipant,
+            alternativeMeetingPoints = alternativeMeetingPoints,
+            isPickingLocationOnMap = isPickingLocationOnMap,
+            onMapLocationPicked = onMapLocationPicked,
+            isNavigating = isNavigating,
+            navigationPolyline = navigationPolyline,
+            nextManeuverPoint = nextManeuverPoint,
+            interactiveGestures = interactiveGestures,
+            showMapControls = showMapControls,
+            isDarkTheme = colors.isDark,
+            onSelectParticipant = onSelectParticipant,
+            modifier = modifier
+        )
+        return
+    }
+
+    val themeDefaultStyle = if (colors.isDark) MapBaseStyle.UBER_DARK else MapBaseStyle.UBER_LIGHT
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     val centerRatio = when {
         isNavigating -> 0.56f
@@ -225,11 +317,9 @@ fun InteractiveRoadMapCanvas(
         }
     }
 
-    val currentParticipants by rememberUpdatedState(participants)
     val currentOrigin by rememberUpdatedState(originCoordinates)
     val currentDest by rememberUpdatedState(destinationCoordinates)
     val currentStop by rememberUpdatedState(intermediateStopCoordinates)
-    val currentGeometry by rememberUpdatedState(routeGeometry)
     val currentMeetingPoint by rememberUpdatedState(meetingPointCoordinates)
     val currentIsPicking by rememberUpdatedState(isPickingLocationOnMap)
     val currentOnMapLocationPicked by rememberUpdatedState(onMapLocationPicked)
@@ -289,21 +379,24 @@ fun InteractiveRoadMapCanvas(
     }
 
     val selfParticipant = participants.firstOrNull { it.isCurrentUser }
+    val selfPose = selfParticipant?.let { smoothedPoses[it.id] }
     LaunchedEffect(isNavigating) {
         if (isNavigating) {
             isFollowingSelf = true
             selfParticipant?.let { self ->
-                cameraLat = self.location.latitude
-                cameraLon = self.location.longitude
+                val loc = selfPose?.location ?: self.location
+                cameraLat = loc.latitude
+                cameraLon = loc.longitude
             }
             mapZoom = 16.4f
         }
     }
 
-    LaunchedEffect(isFollowingSelf, selfParticipant?.location) {
+    LaunchedEffect(isFollowingSelf, selfPose?.location, selfParticipant?.location) {
         if (isFollowingSelf && selfParticipant != null) {
-            cameraLat = selfParticipant.location.latitude
-            cameraLon = selfParticipant.location.longitude
+            val loc = selfPose?.location ?: selfParticipant.location
+            cameraLat = loc.latitude
+            cameraLon = loc.longitude
         }
     }
 
@@ -767,11 +860,13 @@ fun InteractiveRoadMapCanvas(
                 )
             }
 
-            // 7. Ponteiro / cone de direção (bearing) para veículos em movimento
+            // 7. Ponteiro / cone de direção (bearing) para veículos em movimento (60 FPS)
             participants.forEach { p ->
-                val bearing = p.bearingDegrees
+                val pose = smoothedPoses[p.id]
+                val bearing = pose?.bearingDegrees ?: p.bearingDegrees
+                val pLoc = pose?.location ?: p.location
                 if (p.role != ParticipantRole.STATIONARY_HOST && bearing != null) {
-                    val pScreen = toScreen(p.location)
+                    val pScreen = toScreen(pLoc)
                     val azimuthRad = bearing.toDouble() * (PI / 180.0)
                     val dirX = sin(azimuthRad).toFloat()
                     val dirY = -cos(azimuthRad).toFloat()
@@ -957,10 +1052,11 @@ fun InteractiveRoadMapCanvas(
                 }
             }
 
-            // Marcadores limpos dos veículos ancorados nas coordenadas LatLng reais
+            // Marcadores limpos dos veículos ancorados nas coordenadas suavizadas 60 FPS
             val baseOffsets = participants.map { participant ->
+                val pLoc = smoothedPoses[participant.id]?.location ?: participant.location
                 projectToScreen(
-                    point = participant.location,
+                    point = pLoc,
                     cameraLat = cameraLat,
                     cameraLon = cameraLon,
                     zoom = mapZoom,
@@ -1020,15 +1116,16 @@ fun InteractiveRoadMapCanvas(
                         .clickable { onSelectParticipant(p.id) },
                     contentAlignment = Alignment.Center
                 ) {
+                    val markerBearing = smoothedPoses[p.id]?.bearingDegrees ?: p.bearingDegrees
                     Icon(
                         imageVector = when {
-                            p.bearingDegrees != null -> Icons.Default.Navigation
+                            markerBearing != null -> Icons.Default.Navigation
                             else -> Icons.Default.DirectionsCar
                         },
                         contentDescription = p.displayName,
                         tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
-                        modifier = if (p.bearingDegrees != null) {
-                            Modifier.size(17.dp).rotate(p.bearingDegrees)
+                        modifier = if (markerBearing != null) {
+                            Modifier.size(17.dp).rotate(markerBearing)
                         } else {
                             Modifier.size(18.dp)
                         }
