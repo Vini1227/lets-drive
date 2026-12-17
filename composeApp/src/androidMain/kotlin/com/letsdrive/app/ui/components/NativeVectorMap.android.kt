@@ -10,28 +10,20 @@ import android.graphics.Typeface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -207,9 +199,9 @@ actual fun NativeVectorMapView(
         }
         if (points.isEmpty()) return
 
-        val topPad = if (showMapControls) 120.0 * density else 28.0 * density
-        val bottomPad = if (showMapControls) 190.0 * density else 28.0 * density
-        val sidePad = if (showMapControls) 56.0 * density else 28.0 * density
+        val topPad = if (showMapControls) 96.0 * density else 28.0 * density
+        val bottomPad = if (showMapControls) 132.0 * density else 28.0 * density
+        val sidePad = if (showMapControls) 44.0 * density else 28.0 * density
         val padding = EdgeInsets(topPad, sidePad, bottomPad, sidePad)
 
         val fittedCamera = mapView.mapboxMap.cameraForCoordinates(
@@ -238,7 +230,7 @@ actual fun NativeVectorMapView(
     // Estilo do mapa + margens de atribuição Mapbox
     LaunchedEffect(activeStyle.styleUri, showMapControls, density) {
         mapView.mapboxMap.loadStyle(activeStyle.styleUri)
-        val bottomMargin = if (showMapControls) 156f * density else 8f * density
+        val bottomMargin = if (showMapControls) 104f * density else 8f * density
         mapView.logo.marginBottom = bottomMargin
         mapView.logo.marginLeft = 10f * density
         mapView.attribution.marginBottom = bottomMargin
@@ -519,7 +511,7 @@ actual fun NativeVectorMapView(
 
         // Ponto de Reencontro ativo
         if (meetingPointCoordinates != null) {
-            val mpTitle = selectedMeetingPointName ?: "Reencontro"
+            val mpTitle = compactMapMeetingPointLabel(selectedMeetingPointName)
             val mpBmp = bitmapCache.getOrPut("mp_${mpTitle}_$darkUi") {
                 createPinWithLabelBitmap(
                     density = density,
@@ -585,8 +577,7 @@ actual fun NativeVectorMapView(
             val isSeparated = p.status == ParticipantStatus.SEPARATED
             val isFocused = focusedParticipantId == p.id
             val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
-            val quickBadge = p.quickStatus?.badgeText.orEmpty()
-            val labelText = if (quickBadge.isNotBlank()) "${p.displayName} • $quickBadge" else p.displayName
+            val labelText = compactMapParticipantLabel(p.displayName, p.isCurrentUser, p.quickStatus?.badgeText)
 
             val key = "veh_${p.id}_${avatarType.name}_${labelText}_${p.isCurrentUser}_${isSeparated}_${isFocused}_$darkUi"
             val bmp = bitmapCache.getOrPut(key) {
@@ -665,131 +656,17 @@ actual fun NativeVectorMapView(
         )
 
         if (showMapControls) {
-            // Indicadores discretos (modo seguindo + camada Mapbox ativa)
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = 186.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (isFollowingSelf) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .shadow(3.dp, RoundedCornerShape(8.dp))
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surface.copy(alpha = 0.94f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                            .clickable { isFollowingSelf = false }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GpsFixed,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = if (isNavigating) "Navegação 3D ativa" else "Seguindo seu veículo",
-                            color = colors.highlightText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surface.copy(alpha = 0.84f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                ) {
-                    Text(
-                        text = "${activeStyle.label} • 60 FPS",
-                        color = colors.textSecondary,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-
-            // Controles flutuantes à direita
+            // Cápsula discreta à direita (GPS 3D, Enquadrar rota, Camadas)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp, bottom = 72.dp)
+                    .padding(end = 12.dp, bottom = 36.dp)
                     .shadow(4.dp, RoundedCornerShape(14.dp))
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surface.copy(alpha = 0.95f))
                     .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                MapboxControlButton(
-                    icon = Icons.Default.Add,
-                    contentDescription = "Aproximar zoom",
-                    tint = colors.textPrimary,
-                    onClick = {
-                        val nextZ = (mapView.mapboxMap.cameraState.zoom + 0.9).coerceIn(3.5, 20.5)
-                        currentZoom = nextZ
-                        mapView.mapboxMap.easeTo(
-                            CameraOptions.Builder().zoom(nextZ).build(),
-                            mapAnimationOptions { duration(200L) }
-                        )
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapboxControlButton(
-                    icon = Icons.Default.Remove,
-                    contentDescription = "Afastar zoom",
-                    tint = colors.textPrimary,
-                    onClick = {
-                        val nextZ = (mapView.mapboxMap.cameraState.zoom - 0.9).coerceIn(3.5, 20.5)
-                        currentZoom = nextZ
-                        mapView.mapboxMap.easeTo(
-                            CameraOptions.Builder().zoom(nextZ).build(),
-                            mapAnimationOptions { duration(200L) }
-                        )
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapboxControlButton(
-                    icon = Icons.Default.Explore,
-                    contentDescription = if (is3DEnabled) "Mudar para visão 2D Norte" else "Ativar visão 3D",
-                    tint = if (is3DEnabled) colors.accent else colors.textPrimary,
-                    onClick = {
-                        is3DEnabled = !is3DEnabled
-                        mapView.mapboxMap.easeTo(
-                            CameraOptions.Builder()
-                                .pitch(if (is3DEnabled) 45.0 else 0.0)
-                                .bearing(if (is3DEnabled) mapView.mapboxMap.cameraState.bearing else 0.0)
-                                .build(),
-                            mapAnimationOptions { duration(300L) }
-                        )
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapboxControlButton(
-                    icon = Icons.Default.CenterFocusStrong,
-                    contentDescription = "Enquadrar rota",
-                    tint = colors.textPrimary,
-                    onClick = {
-                        isFollowingSelf = false
-                        fitFullRoute(animated = true)
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapboxControlButton(
-                    icon = Icons.Default.Layers,
-                    contentDescription = "Alternar camada (${activeStyle.label})",
-                    tint = colors.accent,
-                    onClick = {
-                        val all = MapboxVectorLayerStyle.entries
-                        manualStyleOverride = all[(activeStyle.ordinal + 1) % all.size]
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapboxControlButton(
                     icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
                     contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
@@ -812,6 +689,26 @@ actual fun NativeVectorMapView(
                                 mapAnimationOptions { duration(350L) }
                             )
                         }
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
+                MapboxControlButton(
+                    icon = Icons.Default.CenterFocusStrong,
+                    contentDescription = "Enquadrar rota",
+                    tint = colors.textPrimary,
+                    onClick = {
+                        isFollowingSelf = false
+                        fitFullRoute(animated = true)
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
+                MapboxControlButton(
+                    icon = Icons.Default.Layers,
+                    contentDescription = "Alternar camada (${activeStyle.label})",
+                    tint = colors.accent,
+                    onClick = {
+                        val all = MapboxVectorLayerStyle.entries
+                        manualStyleOverride = all[(activeStyle.ordinal + 1) % all.size]
                     }
                 )
             }

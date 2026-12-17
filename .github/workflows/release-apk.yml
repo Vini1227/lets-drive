@@ -44,9 +44,9 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Sistema de Voz nativo em português (`pt-BR`)**: locução automática das manobras Turn-by-Turn (aviso antecipado, curva e chegada) e leitura dos avisos/afastamento do comboio, com botão de **Som/Mudo** no mapa e controle em Ajustes.
-            - **Ícones de Carro, Moto e Pessoa**: novo seletor **Carro | Moto | Pessoa** no cadastro inicial e Perfil (com catálogo de motos e carros) exibindo o boneco/ícone correspondente no mapa e na lista do grupo.
-            - **Ponto de Reencontro corrigido**: ao remover o ponto confirmado, o marcador e o traçado na rota são limpos imediatamente, voltando o guiamento para o destino final.
+            - **Mapa ultra limpo (padrão Uber / Waze / Google Maps)**: topo enxuto com ações essenciais, no máximo um aviso slim por vez, controles laterais reduzidos a 3 atalhos, bottom sheet em 2 estágios e textos 100% amigáveis sem dados técnicos.
+            - **Sistema de Voz nativo em português (`pt-BR`)**: locução automática das manobras Turn-by-Turn e avisos do comboio com botão de Som/Mudo no banner de navegação.
+            - **Ícones de Carro, Moto e Pessoa**: seletor **Carro | Moto | Pessoa** no cadastro inicial e Perfil com ícones correspondentes no mapa e na lista do grupo.
           files: lets-drive.apk
           draft: false
           prerelease: false

@@ -54,6 +54,33 @@ private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
 private const val MIN_MAP_ZOOM = 3.5f
 private const val MAX_MAP_ZOOM = 18.5f
 
+internal fun compactMapParticipantLabel(
+    displayName: String,
+    isSelf: Boolean,
+    quickBadge: String? = null
+): String {
+    val raw = displayName
+        .removePrefix("Você (")
+        .removeSuffix(")")
+        .trim()
+    val cleanBase = when {
+        isSelf -> "Você"
+        raw.length <= 14 -> raw
+        else -> raw.substringBefore(" ").take(14)
+    }.ifBlank { "Grupo" }
+    val badge = quickBadge?.trim().orEmpty()
+    return if (badge.isNotEmpty()) "$cleanBase • $badge" else cleanBase
+}
+
+internal fun compactMapMeetingPointLabel(rawName: String?): String {
+    val clean = rawName?.trim().orEmpty()
+    return when {
+        clean.isBlank() -> "Reencontro"
+        clean.length <= 16 -> clean
+        else -> "Reencontro"
+    }
+}
+
 private fun lonToMercatorX(lon: Double): Double = (lon + 180.0) / 360.0
 
 private fun latToMercatorY(lat: Double): Double {
@@ -971,7 +998,7 @@ fun InteractiveRoadMapCanvas(
                             .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = selectedMeetingPointName ?: "Ponto de Reencontro",
+                            text = compactMapMeetingPointLabel(selectedMeetingPointName),
                             color = colors.highlightText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -1157,23 +1184,13 @@ fun InteractiveRoadMapCanvas(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = p.displayName,
+                            text = compactMapParticipantLabel(p.displayName, p.isCurrentUser, p.quickStatus?.badgeText),
                             color = colors.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (p.quickStatus != null) {
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = p.quickStatus.badgeText,
-                                color = if (p.quickStatus.isArrival) colors.accent else Color(0xFFF59E0B),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1
-                            )
-                        }
                         if (isSeparated) {
                             Spacer(Modifier.width(4.dp))
                             Icon(
@@ -1189,100 +1206,45 @@ fun InteractiveRoadMapCanvas(
         }
 
         if (showMapControls) {
-            // Atribuição discreta de dados cartográficos, camada ativa e aviso/recarga quando offline
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .navigationBarsPadding()
-                    .padding(start = 12.dp, bottom = 166.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            // Somente indicador discreto de carregamento/recarga caso o mapa esteja offline
+            if (mapStyle != MapBaseStyle.GRID_ONLY && !hasAnyRealTile &&
+                (MapTileLoader.activeDownloads > 0 || MapTileLoader.failedTileCount > 0)
             ) {
-                if (mapStyle != MapBaseStyle.GRID_ONLY && !hasAnyRealTile) {
-                    if (MapTileLoader.activeDownloads > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.surface.copy(alpha = 0.90f))
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(8.dp))
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "Carregando mapa...",
-                                color = colors.highlightText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    } else if (MapTileLoader.failedTileCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(colors.surface.copy(alpha = 0.94f))
-                                .border(1.dp, colors.warmAccent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                                .clickable { MapTileLoader.retryFailedTiles() }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = "Mapa offline • Tocar p/ recarregar",
-                                color = colors.warmAccent,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
-                if (isFollowingSelf) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .shadow(3.dp, RoundedCornerShape(8.dp))
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(colors.surface.copy(alpha = 0.94f))
-                            .border(1.dp, colors.accent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
-                            .clickable { isFollowingSelf = false }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.GpsFixed,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(12.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Seguindo seu veículo",
-                            color = colors.highlightText,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
                 Box(
                     modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 12.dp, bottom = 112.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(colors.surface.copy(alpha = 0.80f))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                        .background(colors.surface.copy(alpha = 0.92f))
+                        .border(
+                            1.dp,
+                            if (MapTileLoader.failedTileCount > 0) colors.warmAccent.copy(alpha = 0.8f) else colors.borderSubtle,
+                            RoundedCornerShape(8.dp)
+                        )
+                        .clickable(enabled = MapTileLoader.failedTileCount > 0) {
+                            MapTileLoader.retryFailedTiles()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = when (mapStyle) {
-                            MapBaseStyle.GRID_ONLY -> "Grade Offline"
-                            MapBaseStyle.DETAILED_STREETS -> "${mapStyle.label} • © OpenStreetMap"
-                            else -> "${mapStyle.label} • © Esri"
+                        text = if (MapTileLoader.activeDownloads > 0) {
+                            "Carregando mapa..."
+                        } else {
+                            "Mapa offline • Tocar p/ recarregar"
                         },
-                        color = colors.textSecondary,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Medium
+                        color = if (MapTileLoader.failedTileCount > 0) colors.warmAccent else colors.highlightText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
 
-            // Controles flutuantes do mapa (Zoom +, Zoom -, Enquadrar Rota, Camadas, Meu GPS)
+            // Cápsula discreta com 3 ações essenciais (GPS, Enquadrar Rota, Camadas)
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp, bottom = 72.dp)
+                    .padding(end = 12.dp, bottom = 36.dp)
                     .shadow(4.dp, RoundedCornerShape(14.dp))
                     .clip(RoundedCornerShape(14.dp))
                     .background(colors.surface.copy(alpha = 0.95f))
@@ -1290,17 +1252,22 @@ fun InteractiveRoadMapCanvas(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MapControlIconButton(
-                    icon = Icons.Default.Add,
-                    contentDescription = "Aproximar zoom",
-                    tint = colors.textPrimary,
-                    onClick = { mapZoom = (mapZoom + 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapControlIconButton(
-                    icon = Icons.Default.Remove,
-                    contentDescription = "Afastar zoom",
-                    tint = colors.textPrimary,
-                    onClick = { mapZoom = (mapZoom - 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
+                    icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
+                    contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
+                    tint = if (isFollowingSelf) colors.accent else colors.textPrimary,
+                    onClick = {
+                        val self = participants.firstOrNull { it.isCurrentUser }
+                        if (isFollowingSelf) {
+                            isFollowingSelf = false
+                        } else if (self != null) {
+                            isFollowingSelf = true
+                            cameraLat = self.location.latitude
+                            cameraLon = self.location.longitude
+                            if (mapZoom < 15.0f) {
+                                mapZoom = 15.2f
+                            }
+                        }
+                    }
                 )
                 HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapControlIconButton(
@@ -1318,25 +1285,6 @@ fun InteractiveRoadMapCanvas(
                         val styles = MapBaseStyle.entries
                         manualStyleOverride = styles[(mapStyle.ordinal + 1) % styles.size]
                         MapTileLoader.retryFailedTiles()
-                    }
-                )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
-                MapControlIconButton(
-                    icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
-                    contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
-                    tint = if (isFollowingSelf) colors.accent else colors.textPrimary,
-                    onClick = {
-                        val self = participants.firstOrNull { it.isCurrentUser }
-                        if (isFollowingSelf) {
-                            isFollowingSelf = false
-                        } else if (self != null) {
-                            isFollowingSelf = true
-                            cameraLat = self.location.latitude
-                            cameraLon = self.location.longitude
-                            if (mapZoom < 15.0f) {
-                                mapZoom = 15.2f
-                            }
-                        }
                     }
                 )
             }

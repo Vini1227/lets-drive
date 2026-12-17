@@ -46,7 +46,24 @@ import com.letsdrive.app.ui.components.InteractiveRoadMapCanvas
 import com.letsdrive.app.ui.theme.*
 
 /**
- * Mapa em Tempo Real limpo e focado: topo respeitando status bar + Bottom Sheet em 2 estágios.
+ * Formata o nome exibido na lista de participantes de forma natural (ex: "Você (Anderson)" -> "Anderson (Você)").
+ */
+internal fun formatCleanParticipantTitle(displayName: String, isSelf: Boolean): String {
+    val cleanName = displayName
+        .removePrefix("Você (")
+        .removeSuffix(")")
+        .trim()
+    return when {
+        cleanName.isBlank() -> if (isSelf) "Você" else "Participante"
+        isSelf && cleanName.equals("Você", ignoreCase = true) -> "Você"
+        isSelf -> "$cleanName (Você)"
+        else -> cleanName
+    }
+}
+
+/**
+ * Mapa em Tempo Real no padrão Uber/Waze/Google Maps:
+ * topo mínimo, no máximo 1 pill contextual e bottom sheet enxuta em 2 estágios.
  */
 @Composable
 fun SharedMapScreen(
@@ -149,6 +166,7 @@ fun SharedMapScreen(
             isNavigating = isNavigating,
             navigationPolyline = liveGuidance?.activePolyline ?: emptyList(),
             nextManeuverPoint = liveGuidance?.currentStep?.maneuverLocation,
+            showMapControls = !isSheetExpanded && !isPickingMeetingPointOnMap,
             onSelectParticipant = { id ->
                 onFocusParticipant(id)
                 isSheetExpanded = true
@@ -156,7 +174,7 @@ fun SharedMapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Barra superior compacta com padding seguro da status bar
+        // Barra superior minimalista no padrão Uber / Waze / Google Maps
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -165,498 +183,287 @@ fun SharedMapScreen(
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
             if (isNavigating && liveGuidance != null) {
-                val selfNavSpeedKmh = trip.participants.firstOrNull { it.isCurrentUser }?.speedKmh ?: 0
                 InAppTurnByTurnBanner(
                     guidance = liveGuidance,
                     isRecalculating = isRecalculatingNavigation,
-                    speedKmh = selfNavSpeedKmh,
                     isVoiceEnabled = isVoiceGuidanceEnabled,
-                    onToggleVoice = { onToggleVoiceGuidance(!isVoiceGuidanceEnabled) },
-                    onStopNavigation = onStopNavigation,
-                    onOpenMeetingPoints = {
-                        onRequestMeetingPoints()
-                        showMeetingPointModal = true
-                    }
+                    onToggleVoice = { onToggleVoiceGuidance(!isVoiceGuidanceEnabled) }
                 )
             } else {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .shadow(4.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(colors.surface.copy(alpha = 0.95f))
-                            .border(1.dp, colors.borderSubtle, CircleShape)
-                            .clickable { onNavigateMenu(AppScreen.HOME) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Voltar ao Início",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .shadow(4.dp, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(colors.surface.copy(alpha = 0.95f))
-                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
-                            .clickable { onNavigateMenu(AppScreen.ROOM_CREATED) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(40.dp)
+                                .shadow(4.dp, CircleShape)
                                 .clip(CircleShape)
-                                .background(if (isSharingLocation) colors.accent else colors.warmAccent)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = trip.inviteCode,
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .shadow(4.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(colors.surface.copy(alpha = 0.95f))
-                            .border(1.dp, colors.borderSubtle, CircleShape)
-                            .clickable { onShareInvite() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Compartilhar convite",
-                            tint = colors.textPrimary,
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .shadow(4.dp, RoundedCornerShape(20.dp))
-                            .clip(RoundedCornerShape(20.dp))
-                            .background(colors.surface.copy(alpha = 0.95f))
-                            .border(
-                                1.dp,
-                                if (confirmedMeetingPointName != null) colors.accent else colors.borderSubtle,
-                                RoundedCornerShape(20.dp)
-                            )
-                            .clickable {
-                                onRequestMeetingPoints()
-                                showMeetingPointModal = true
-                            }
-                            .padding(horizontal = 11.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.WhereToVote,
-                            contentDescription = "Propor Ponto de Reencontro",
-                            tint = colors.accent,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            text = "Reencontro",
-                            color = colors.textPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-
-                    if (isDemoModeEnabled || isSimulatingSeparation) {
-                        FilterChip(
-                            selected = isSimulatingSeparation,
-                            onClick = onToggleSimulateSeparation,
-                            label = {
-                                Text(
-                                    text = if (isSimulatingSeparation) "Em Desvio" else "Simular",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Default.Radar,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = colors.surface.copy(alpha = 0.95f),
-                                labelColor = colors.textPrimary,
-                                selectedContainerColor = colors.warmAccent.copy(alpha = 0.20f),
-                                selectedLabelColor = colors.warmAccent,
-                                selectedLeadingIconColor = colors.warmAccent
-                            )
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = isPickingMeetingPointOnMap) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .shadow(4.dp, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface.copy(alpha = 0.96f))
-                        .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.TouchApp,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(17.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Toque no mapa para definir o Ponto de Reencontro",
-                            color = colors.textPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    Text(
-                        text = "Cancelar",
-                        color = colors.warmAccent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { onCancelPickingMeetingPointOnMap() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Só exibe banner de GPS quando realmente negado ou desativado
-            AnimatedVisibility(
-                visible = gpsStatus == GpsSignalStatus.PERMISSION_DENIED ||
-                    gpsStatus == GpsSignalStatus.PROVIDER_DISABLED
-            ) {
-                val gpsTitle = if (gpsStatus == GpsSignalStatus.PERMISSION_DENIED) {
-                    "Permissão de GPS negada — toque para liberar"
-                } else {
-                    "GPS desativado no aparelho — ative a localização"
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .shadow(4.dp, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface.copy(alpha = 0.96f))
-                        .border(1.dp, colors.danger.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                        .clickable(enabled = gpsStatus == GpsSignalStatus.PERMISSION_DENIED) {
-                            onRequestLocationPermission()
-                        }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOff,
-                        contentDescription = null,
-                        tint = colors.danger,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = gpsTitle,
-                        color = colors.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = confirmedMeetingPointName != null) {
-                val activeMp = trip.suggestedMeetingPoints.firstOrNull()
-                if (confirmedMeetingPointName != null) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .shadow(4.dp, RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.surface.copy(alpha = 0.96f))
-                            .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
-                            .clickable {
-                                onRequestMeetingPoints()
-                                showMeetingPointModal = true
-                            }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                .background(colors.surface.copy(alpha = 0.95f))
+                                .border(1.dp, colors.borderSubtle, CircleShape)
+                                .clickable { onNavigateMenu(AppScreen.HOME) },
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.WhereToVote,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "Reencontro: ${RouteSearchService.sanitizeMeetingPointTitle(confirmedMeetingPointName)}",
-                                color = colors.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Voltar ao Início",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
-                        if (activeMp != null) {
+
+                        // Pill única de sala + compartilhar integrado
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .height(40.dp)
+                                .shadow(4.dp, RoundedCornerShape(20.dp))
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(colors.surface.copy(alpha = 0.95f))
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
+                        ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(colors.accentSoft)
-                                    .clickable {
-                                        onStartNavigation(activeMp.coordinates, activeMp.name)
-                                    }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .fillMaxHeight()
+                                    .clickable { onNavigateMenu(AppScreen.ROOM_CREATED) }
+                                    .padding(start = 12.dp, end = 8.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Navigation,
-                                    contentDescription = "Guiar no mapa",
-                                    tint = colors.highlightText,
-                                    modifier = Modifier.size(13.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSharingLocation) colors.accent else colors.warmAccent)
                                 )
-                                Spacer(Modifier.width(4.dp))
+                                Spacer(Modifier.width(6.dp))
                                 Text(
-                                    text = "Guiar",
-                                    color = colors.highlightText,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            val allArrivedAtDestination = trip.movingParticipantsCount > 0 &&
-                trip.arrivedAtDestinationCount >= trip.movingParticipantsCount
-
-            AnimatedVisibility(visible = allArrivedAtDestination) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp)
-                        .shadow(4.dp, RoundedCornerShape(12.dp))
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.surface.copy(alpha = 0.96f))
-                        .border(1.2.dp, colors.accent, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "Todo o comboio chegou ao destino!",
-                            color = colors.textPrimary,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    Button(
-                        onClick = onCompleteTrip,
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
-                        modifier = Modifier.height(32.dp)
-                    ) {
-                        Text(
-                            text = "Concluir",
-                            color = colors.onAccent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            val latestGroupSignal = trip.activeConvoySignals.firstOrNull { !it.isFromCurrentUser }
-                ?: trip.activeConvoySignals.firstOrNull()
-            AnimatedVisibility(visible = !allArrivedAtDestination && latestGroupSignal != null) {
-                if (latestGroupSignal != null) {
-                    val isArrivalSignal = latestGroupSignal.status.isArrival
-                    val accent = if (isArrivalSignal) colors.accent else Color(0xFFF59E0B)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .shadow(4.dp, RoundedCornerShape(12.dp))
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(colors.surface.copy(alpha = 0.96f))
-                            .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
-                            .clickable { onFocusParticipant(latestGroupSignal.participantId) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f).padding(end = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isArrivalSignal) Icons.Default.Flag else Icons.Default.Campaign,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = "${latestGroupSignal.participantName} • ${latestGroupSignal.status.badgeText}",
-                                color = colors.textPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Text(
-                            text = "Focar",
-                            color = accent,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            val alerts = trip.separationAlerts.ifEmpty { listOfNotNull(trip.activeSeparationAlert) }
-            AnimatedVisibility(visible = alerts.isNotEmpty()) {
-                val alert = alerts.firstOrNull()
-                if (alert != null) {
-                    val alertTitle = when {
-                        alerts.size > 1 -> "${alerts.size} VEÍCULOS SEPARADOS"
-                        alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE -> "FORA DA ROTA (${alert.offRouteMeters} m)"
-                        else -> "AFASTAMENTO (> ${alert.configuredThresholdKm} km)"
-                    }
-                    val alertSummary = if (alerts.size > 1) {
-                        alerts.joinToString(", ") { it.separatedParticipantName } + " precisam reagrupar."
-                    } else if (alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE) {
-                        "${alert.separatedParticipantName} pegou um desvio diferente da rota."
-                    } else {
-                        "${alert.separatedParticipantName} se afastou do grupo."
-                    }
-                    val rightMetric = if (alerts.size == 1 && alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE) {
-                        "${alert.offRouteMeters} m"
-                    } else {
-                        "${alert.currentDistanceKm} km"
-                    }
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0.97f)),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 8.dp)
-                            .shadow(5.dp, RoundedCornerShape(14.dp))
-                            .border(1.2.dp, colors.warmAccent, RoundedCornerShape(14.dp))
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.NotificationsActive,
-                                        contentDescription = null,
-                                        tint = colors.warmAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = alertTitle,
-                                        color = colors.warmAccent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                                Text(
-                                    text = rightMetric,
+                                    text = trip.inviteCode,
                                     color = colors.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(end = 2.dp)
+                                    maxLines = 1
                                 )
                             }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = alertSummary,
-                                color = colors.textPrimary,
-                                fontSize = 12.sp
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(18.dp)
+                                    .background(colors.borderSubtle)
                             )
-                            Spacer(Modifier.height(8.dp))
-                            Button(
-                                onClick = {
-                                    onRequestMeetingPoints()
-                                    showMeetingPointModal = true
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth().height(36.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clickable { onShareInvite() },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text(
-                                    text = "Ver Pontos de Reencontro Seguros",
-                                    color = colors.onAccent,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                Icon(
+                                    imageVector = Icons.Default.Share,
+                                    contentDescription = "Compartilhar convite",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
                         }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .shadow(4.dp, CircleShape)
+                                .clip(CircleShape)
+                                .background(
+                                    if (confirmedMeetingPointName != null) colors.accentSoft else colors.surface.copy(alpha = 0.95f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (confirmedMeetingPointName != null) colors.accent else colors.borderSubtle,
+                                    CircleShape
+                                )
+                                .clickable {
+                                    onRequestMeetingPoints()
+                                    showMeetingPointModal = true
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WhereToVote,
+                                contentDescription = "Ponto de Reencontro",
+                                tint = if (confirmedMeetingPointName != null) colors.highlightText else colors.accent,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+
+                        if (isDemoModeEnabled || isSimulatingSeparation) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .shadow(4.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isSimulatingSeparation) colors.warmAccent.copy(alpha = 0.22f)
+                                        else colors.surface.copy(alpha = 0.95f)
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (isSimulatingSeparation) colors.warmAccent else colors.borderSubtle,
+                                        CircleShape
+                                    )
+                                    .clickable { onToggleSimulateSeparation() },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Radar,
+                                    contentDescription = if (isSimulatingSeparation) "Desativar simulação de desvio" else "Simular desvio",
+                                    tint = if (isSimulatingSeparation) colors.warmAccent else colors.textPrimary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // No máximo UMA pill slim contextual abaixo do topo (prioridade estrita, nunca empilhada)
+            val allArrivedAtDestination = trip.movingParticipantsCount > 0 &&
+                trip.arrivedAtDestinationCount >= trip.movingParticipantsCount
+            val alerts = trip.separationAlerts.ifEmpty { listOfNotNull(trip.activeSeparationAlert) }
+            val latestGroupSignal = trip.activeConvoySignals.firstOrNull { !it.isFromCurrentUser }
+                ?: trip.activeConvoySignals.firstOrNull()
+            val hasGpsIssue = gpsStatus == GpsSignalStatus.PERMISSION_DENIED ||
+                gpsStatus == GpsSignalStatus.PROVIDER_DISABLED
+
+            val showContextualPill = isPickingMeetingPointOnMap ||
+                hasGpsIssue ||
+                allArrivedAtDestination ||
+                confirmedMeetingPointName != null ||
+                alerts.isNotEmpty() ||
+                latestGroupSignal != null
+
+            AnimatedVisibility(visible = showContextualPill) {
+                when {
+                    isPickingMeetingPointOnMap -> {
+                        MapTopStatusPill(
+                            icon = Icons.Default.TouchApp,
+                            iconTint = colors.accent,
+                            borderColor = colors.accent,
+                            text = "Toque no mapa para escolher o ponto",
+                            actionLabel = "Cancelar",
+                            actionBg = colors.warmAccent.copy(alpha = 0.16f),
+                            actionTextColor = colors.warmAccent,
+                            onPillClick = {},
+                            onActionClick = onCancelPickingMeetingPointOnMap
+                        )
+                    }
+
+                    hasGpsIssue -> {
+                        val isDenied = gpsStatus == GpsSignalStatus.PERMISSION_DENIED
+                        MapTopStatusPill(
+                            icon = Icons.Default.LocationOff,
+                            iconTint = colors.danger,
+                            borderColor = colors.danger.copy(alpha = 0.8f),
+                            text = if (isDenied) "Localização desativada" else "Ative o GPS no aparelho",
+                            actionLabel = if (isDenied) "Ativar" else null,
+                            actionBg = colors.danger.copy(alpha = 0.16f),
+                            actionTextColor = colors.danger,
+                            onPillClick = { if (isDenied) onRequestLocationPermission() },
+                            onActionClick = { if (isDenied) onRequestLocationPermission() }
+                        )
+                    }
+
+                    allArrivedAtDestination -> {
+                        MapTopStatusPill(
+                            icon = Icons.Default.CheckCircle,
+                            iconTint = colors.accent,
+                            borderColor = colors.accent,
+                            text = "Comboio chegou ao destino",
+                            actionLabel = "Concluir",
+                            actionBg = colors.accent,
+                            actionTextColor = colors.onAccent,
+                            onPillClick = onCompleteTrip,
+                            onActionClick = onCompleteTrip
+                        )
+                    }
+
+                    confirmedMeetingPointName != null -> {
+                        val cleanMpName = RouteSearchService.sanitizeMeetingPointTitle(confirmedMeetingPointName)
+                        MapTopStatusPill(
+                            icon = Icons.Default.WhereToVote,
+                            iconTint = colors.accent,
+                            borderColor = colors.accent,
+                            text = "Reencontro: $cleanMpName",
+                            actionLabel = if (confirmedMpOnMap != null) "Guiar" else null,
+                            actionBg = colors.accentSoft,
+                            actionTextColor = colors.highlightText,
+                            onPillClick = {
+                                onRequestMeetingPoints()
+                                showMeetingPointModal = true
+                            },
+                            onActionClick = {
+                                if (confirmedMpOnMap != null) {
+                                    onStartNavigation(confirmedMpOnMap.coordinates, confirmedMpOnMap.name)
+                                }
+                            }
+                        )
+                    }
+
+                    alerts.isNotEmpty() -> {
+                        val alert = alerts.first()
+                        val shortPeer = formatCleanParticipantTitle(alert.separatedParticipantName, false)
+                            .substringBefore(" ")
+                        val alertText = when {
+                            alerts.size > 1 -> "${alerts.size} participantes afastados"
+                            alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE -> "$shortPeer fora da rota"
+                            else -> "$shortPeer a ${alert.currentDistanceKm} km"
+                        }
+                        MapTopStatusPill(
+                            icon = Icons.Default.NotificationsActive,
+                            iconTint = colors.warmAccent,
+                            borderColor = colors.warmAccent.copy(alpha = 0.85f),
+                            text = alertText,
+                            actionLabel = "Reagrupar",
+                            actionBg = colors.accent,
+                            actionTextColor = colors.onAccent,
+                            onPillClick = {
+                                onRequestMeetingPoints()
+                                showMeetingPointModal = true
+                            },
+                            onActionClick = {
+                                onRequestMeetingPoints()
+                                showMeetingPointModal = true
+                            }
+                        )
+                    }
+
+                    latestGroupSignal != null -> {
+                        val isArrival = latestGroupSignal.status.isArrival
+                        val signalAccent = if (isArrival) colors.accent else Color(0xFFF59E0B)
+                        val sender = formatCleanParticipantTitle(latestGroupSignal.participantName, latestGroupSignal.isFromCurrentUser)
+                        MapTopStatusPill(
+                            icon = if (isArrival) Icons.Default.Flag else Icons.Default.Campaign,
+                            iconTint = signalAccent,
+                            borderColor = signalAccent.copy(alpha = 0.8f),
+                            text = "$sender • ${latestGroupSignal.status.badgeText}",
+                            actionLabel = "Ver",
+                            actionBg = signalAccent.copy(alpha = 0.16f),
+                            actionTextColor = signalAccent,
+                            onPillClick = { onFocusParticipant(latestGroupSignal.participantId) },
+                            onActionClick = { onFocusParticipant(latestGroupSignal.participantId) }
+                        )
                     }
                 }
             }
         }
 
-        // Bottom Sheet em 2 estágios reais no padrão Uber/Fintech: compacta por padrão para priorizar o mapa
+        // Bottom Sheet em 2 estágios (padrão Uber / Google Maps): enxuta quando recolhida, clara quando expandida
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -668,12 +475,12 @@ fun SharedMapScreen(
                 .navigationBarsPadding()
                 .then(
                     if (isSheetExpanded) {
-                        Modifier.heightIn(min = 260.dp, max = 420.dp)
+                        Modifier.heightIn(min = 240.dp, max = 400.dp)
                     } else {
                         Modifier.wrapContentHeight()
                     }
                 )
-                .padding(horizontal = 20.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Column(
@@ -684,110 +491,85 @@ fun SharedMapScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(38.dp)
+                        .width(32.dp)
                         .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
                         .background(colors.borderStrong)
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
-                        Text(
-                            text = trip.destinationName,
-                            color = colors.textPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val selfParticipant = trip.participants.firstOrNull { it.isCurrentUser }
-                        val isSelfStale = selfParticipant != null &&
-                            selfParticipant.role != ParticipantRole.STATIONARY_HOST &&
-                            selfParticipant.lastUpdatedSecondsAgo > 60
-                        val metaLine = if (isNavigating && liveGuidance != null) {
-                            buildList {
-                                add("${liveGuidance.remainingDistanceKm} km")
-                                add(
-                                    if (liveGuidance.hasArrived) "Chegou"
-                                    else "${liveGuidance.remainingEtaMinutes} min"
-                                )
-                                add("${trip.participants.size} na sala")
-                                add("Navegando no app")
-                            }.joinToString(" • ")
-                        } else {
-                            buildList {
-                                add("${trip.participants.size} na sala")
-                                if (selfParticipant != null && selfParticipant.role != ParticipantRole.STATIONARY_HOST) {
-                                    if (selfParticipant.distanceToDestinationKm > 0.0) {
-                                        add("${selfParticipant.distanceToDestinationKm} km")
-                                    }
-                                    if (selfParticipant.etaMinutes > 0) {
-                                        add("${selfParticipant.etaMinutes} min")
-                                    }
-                                }
-                                if (!trip.intermediateStopAddress.isNullOrBlank()) {
-                                    add("Parada: ${trip.intermediateStopAddress.substringBefore(",")}")
-                                }
-                                add(
-                                    when {
-                                        isSelfStale -> "GPS sem sinal"
-                                        isHardwareGpsActive -> "GPS ativo"
-                                        else -> "Sincronizado"
-                                    }
-                                )
-                            }.joinToString(" • ")
-                        }
-                        Text(
-                            text = metaLine,
-                            color = colors.textSecondary,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    val selfParticipant = trip.participants.firstOrNull { it.isCurrentUser }
+                    val destShort = trip.destinationName.substringBefore(",").trim().ifBlank { "Destino" }
+                    val chevron = if (isSheetExpanded) "▾" else "▴"
 
-                    val headerSelf = trip.participants.firstOrNull { it.isCurrentUser }
-                    val ownQuickSignal = headerSelf?.quickStatus?.takeIf { it != ConvoyQuickStatus.ON_THE_WAY }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        if (!isNavigating) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.accent)
-                                    .clickable { onStartNavigation(null, null) }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Navigation,
-                                    contentDescription = "Navegar pelo app",
-                                    tint = colors.onAccent,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        if (isNavigating && liveGuidance != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "Navegar",
-                                    color = colors.onAccent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    text = if (liveGuidance.hasArrived) "Chegou" else "${liveGuidance.remainingEtaMinutes} min",
+                                    color = colors.highlightText,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = "  •  ${liveGuidance.remainingDistanceKm} km",
+                                    color = colors.textSecondary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
                                 )
                             }
+                            Text(
+                                text = "$destShort • ${trip.participants.size} no grupo $chevron",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Text(
+                                text = destShort,
+                                color = colors.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val metaParts = buildList {
+                                if (selfParticipant != null && selfParticipant.role != ParticipantRole.STATIONARY_HOST) {
+                                    if (selfParticipant.etaMinutes > 0) add("${selfParticipant.etaMinutes} min")
+                                    if (selfParticipant.distanceToDestinationKm > 0.0) add("${selfParticipant.distanceToDestinationKm} km")
+                                }
+                                add("${trip.participants.size} no grupo")
+                            }
+                            Text(
+                                text = metaParts.joinToString(" • ") + " $chevron",
+                                color = colors.textSecondary,
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
-                        if (headerSelf?.role != ParticipantRole.STATIONARY_HOST) {
+                    }
+
+                    val ownQuickSignal = selfParticipant?.quickStatus?.takeIf { it != ConvoyQuickStatus.ON_THE_WAY }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (selfParticipant?.role != ParticipantRole.STATIONARY_HOST) {
                             val hasOwnSignal = ownQuickSignal != null
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
+                            Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(38.dp)
+                                    .clip(CircleShape)
                                     .background(
                                         if (showQuickSignalBar || hasOwnSignal) {
                                             Color(0xFFF59E0B).copy(alpha = 0.16f)
@@ -798,48 +580,69 @@ fun SharedMapScreen(
                                     .border(
                                         1.dp,
                                         if (hasOwnSignal) Color(0xFFF59E0B).copy(alpha = 0.7f) else colors.borderSubtle,
-                                        RoundedCornerShape(10.dp)
+                                        CircleShape
                                     )
-                                    .clickable { showQuickSignalBar = !showQuickSignalBar }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
+                                    .clickable { showQuickSignalBar = !showQuickSignalBar },
+                                contentAlignment = Alignment.Center
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Campaign,
                                     contentDescription = "Avisar grupo",
                                     tint = if (hasOwnSignal || showQuickSignalBar) Color(0xFFF59E0B) else colors.textSecondary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = ownQuickSignal?.shortActionLabel ?: "Avisar",
-                                    color = if (hasOwnSignal || showQuickSignalBar) Color(0xFFF59E0B) else colors.textPrimary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
 
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(colors.accentSoft)
-                                .clickable { isSheetExpanded = !isSheetExpanded }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (isSheetExpanded) "Ocultar" else "Grupo",
-                                color = colors.highlightText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = if (isSheetExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
-                                contentDescription = null,
-                                tint = colors.highlightText,
-                                modifier = Modifier.size(16.dp)
-                            )
+                        if (!isNavigating) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .background(colors.accent)
+                                    .clickable { onStartNavigation(null, null) }
+                                    .padding(horizontal = 14.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Navigation,
+                                    contentDescription = "Iniciar navegação",
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Ir",
+                                    color = colors.onAccent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .background(colors.danger.copy(alpha = 0.14f))
+                                    .border(1.dp, colors.danger.copy(alpha = 0.55f), RoundedCornerShape(19.dp))
+                                    .clickable { onStopNavigation() }
+                                    .padding(horizontal = 13.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Encerrar navegação",
+                                    tint = colors.danger,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = "Sair",
+                                    color = colors.danger,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -909,13 +712,17 @@ fun SharedMapScreen(
                     trip.participants.forEach { p ->
                         val isSep = p.status == ParticipantStatus.SEPARATED
                         val isFocused = focusedParticipantId == p.id
-                        val isStale = p.lastUpdatedSecondsAgo > 60 &&
+                        val isStale = p.lastUpdatedSecondsAgo > 30 &&
                             p.role != ParticipantRole.STATIONARY_HOST
-                        val freshnessLabel = when {
-                            p.role == ParticipantRole.STATIONARY_HOST -> "Fixo no destino"
-                            isStale -> "⚠ Sem sinal (${(p.lastUpdatedSecondsAgo / 60).coerceAtLeast(1)} min)"
-                            p.lastUpdatedSecondsAgo <= 5 -> "Agora"
-                            else -> "há ${p.lastUpdatedSecondsAgo}s"
+                        val shortVehicle = p.vehicleLabel.substringBefore("•").trim().ifBlank { "No grupo" }
+                        val subStatus = when {
+                            isStale -> "Sem sinal há ${(p.lastUpdatedSecondsAgo / 60).coerceAtLeast(1)} min"
+                            p.quickStatus != null && p.quickStatus != ConvoyQuickStatus.ON_THE_WAY -> p.quickStatus.badgeText
+                            isSep -> "A ${p.distanceFromLeaderKm} km do grupo"
+                            p.role == ParticipantRole.STATIONARY_HOST -> "Aguardando no destino"
+                            p.hasArrivedAtDestination -> "Chegou ao destino"
+                            p.hasArrivedAtMeetingPoint -> "No ponto de reencontro"
+                            else -> "Em rota"
                         }
                         Row(
                             modifier = Modifier
@@ -927,7 +734,10 @@ fun SharedMapScreen(
                                     if (isFocused) colors.accent else colors.borderSubtle,
                                     RoundedCornerShape(14.dp)
                                 )
-                                .clickable { onFocusParticipant(p.id) }
+                                .clickable {
+                                    onFocusParticipant(p.id)
+                                    isSheetExpanded = false
+                                }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -935,7 +745,7 @@ fun SharedMapScreen(
                             val participantAvatar = VehicleCatalog.detectAvatarType(p.vehicleLabel)
                             Box(
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .background(if (p.isCurrentUser) colors.accentSoft else colors.surface),
                                 contentAlignment = Alignment.Center
@@ -948,110 +758,65 @@ fun SharedMapScreen(
                                     },
                                     contentDescription = participantAvatar.label,
                                     tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Spacer(Modifier.width(10.dp))
+                            Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
-                                    text = "${p.displayName} • ${p.vehicleLabel}",
+                                    text = formatCleanParticipantTitle(p.displayName, p.isCurrentUser),
                                     color = colors.textPrimary,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = p.routeNote ?: "",
+                                    text = "$shortVehicle • $subStatus",
                                     color = if (isSep || isStale) colors.warmAccent else colors.textSecondary,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(horizontalAlignment = Alignment.End) {
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
+                                    color = if (isSep) colors.warmAccent else colors.highlightText,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isStale) {
                                     Text(
-                                        text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
-                                        color = if (isSep) colors.warmAccent else colors.highlightText,
-                                        fontSize = 13.sp,
+                                        text = "⚠ Sem sinal",
+                                        color = colors.warmAccent,
+                                        fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    Text(
-                                        text = freshnessLabel,
-                                        color = if (isStale) colors.warmAccent else colors.textSecondary,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (isStale) FontWeight.Bold else FontWeight.Medium
-                                    )
                                 }
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Default.MyLocation,
-                                    contentDescription = "Focar em ${p.displayName}",
-                                    tint = if (isFocused) colors.accent else colors.textSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }
 
                     Spacer(Modifier.height(4.dp))
 
-                    val navTargetMp = if (confirmedMeetingPointName != null) {
-                        trip.suggestedMeetingPoints.firstOrNull()
-                    } else {
-                        null
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (isNavigating) {
-                                onStopNavigation()
-                            } else if (navTargetMp != null) {
-                                onStartNavigation(navTargetMp.coordinates, navTargetMp.name)
-                                isSheetExpanded = false
-                            } else {
-                                onStartNavigation(trip.destinationCoordinates, trip.destinationName)
-                                isSheetExpanded = false
-                            }
-                        },
-                        border = BorderStroke(1.dp, if (isNavigating) colors.warmAccent else colors.borderStrong),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().height(42.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isNavigating) Icons.Default.Close else Icons.Default.Navigation,
-                            contentDescription = null,
-                            tint = if (isNavigating) colors.warmAccent else colors.highlightText,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = when {
-                                isNavigating -> "Encerrar Navegação Guiada"
-                                navTargetMp != null -> "Iniciar Navegação até o Reencontro"
-                                else -> "Iniciar Navegação Guiada"
-                            },
-                            color = if (isNavigating) colors.warmAccent else colors.highlightText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Button(
+                        OutlinedButton(
                             onClick = onCompleteTrip,
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                            border = BorderStroke(1.dp, colors.accent.copy(alpha = 0.6f)),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.accentSoft),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(44.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = colors.highlightText, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isCurrentUserHost) "Concluir" else "Concluir Parte",
-                                color = colors.onAccent,
+                                color = colors.highlightText,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1059,14 +824,15 @@ fun SharedMapScreen(
 
                         OutlinedButton(
                             onClick = onCancelTrip,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.danger.copy(alpha = 0.65f)),
+                            border = BorderStroke(1.dp, colors.danger.copy(alpha = 0.55f)),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f).height(44.dp)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.weight(1f).height(38.dp)
                         ) {
-                            Icon(Icons.Default.Cancel, contentDescription = null, tint = colors.danger, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Cancel, contentDescription = null, tint = colors.danger, modifier = Modifier.size(15.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (isCurrentUserHost) "Cancelar" else "Sair da Sala",
+                                text = if (isCurrentUserHost) "Cancelar" else "Sair da sala",
                                 color = colors.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
@@ -1087,21 +853,21 @@ fun SharedMapScreen(
                 title = {
                     Column {
                         Text(
-                            text = selectedMp?.let { RouteSearchService.sanitizeMeetingPointTitle(it.name) }
-                                ?: "Pontos de Reencontro",
+                            text = "Ponto de Reencontro",
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         )
-                        if (selectedMp != null) {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = selectedMp.categoryLabel,
-                                color = colors.highlightText,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (suggestions.size > 1) {
+                                "Escolha uma parada à frente para reagrupar"
+                            } else {
+                                selectedMp?.categoryLabel ?: "Escolha uma parada à frente para reagrupar"
+                            },
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
                     }
                 },
                 text = {
@@ -1114,13 +880,6 @@ fun SharedMapScreen(
                             )
                         }
                         if (suggestions.size > 1) {
-                            Text(
-                                text = "Locais seguros à frente na rota (${suggestions.size} opções):",
-                                color = colors.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Spacer(Modifier.height(6.dp))
                             suggestions.forEach { option ->
                                 val isSelected = option.id == selectedMp?.id
                                 Row(
@@ -1169,11 +928,17 @@ fun SharedMapScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.height(6.dp))
                         }
 
                         if (selectedMp != null) {
                             if (suggestions.size <= 1) {
+                                Text(
+                                    text = RouteSearchService.sanitizeMeetingPointTitle(selectedMp.name),
+                                    color = colors.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                                 Text(
                                     text = RouteSearchService.sanitizeUserFacingAddress(selectedMp.address, "Ao longo da rota"),
                                     color = colors.textSecondary,
@@ -1181,20 +946,17 @@ fun SharedMapScreen(
                                 )
                                 Spacer(Modifier.height(8.dp))
                             }
-                            Text(
-                                text = selectedMp.aiAdvisoryNote,
-                                color = colors.textPrimary,
-                                fontSize = 12.sp,
-                                lineHeight = 17.sp
-                            )
-                            Spacer(Modifier.height(10.dp))
                             selectedMp.participantEtas.forEach { eta ->
+                                val cleanEtaName = formatCleanParticipantTitle(
+                                    eta.participantName.substringBefore(" • "),
+                                    eta.participantName.startsWith("Você")
+                                )
                                 Row(
                                     modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = eta.participantName,
+                                        text = cleanEtaName,
                                         color = colors.textPrimary,
                                         fontSize = 12.sp,
                                         modifier = Modifier.weight(1f).padding(end = 6.dp),
@@ -1202,7 +964,7 @@ fun SharedMapScreen(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = if (eta.etaMinutes == 0) "Já no destino" else "${eta.distanceKm} km • ${eta.etaMinutes} min",
+                                        text = if (eta.etaMinutes == 0) "No destino" else "${eta.etaMinutes} min (${eta.distanceKm} km)",
                                         color = colors.highlightText,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
@@ -1211,22 +973,23 @@ fun SharedMapScreen(
                             }
                         } else {
                             Text(
-                                text = "Buscando pontos seguros ao longo da rota...",
+                                text = "Buscando pontos ao longo da rota...",
                                 color = colors.textSecondary,
                                 fontSize = 12.sp
                             )
                         }
 
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
 
-                        OutlinedButton(
-                            onClick = {
-                                showMeetingPointModal = false
-                                onStartPickingMeetingPointOnMap()
-                            },
-                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    showMeetingPointModal = false
+                                    onStartPickingMeetingPointOnMap()
+                                }
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AddLocationAlt,
@@ -1235,40 +998,34 @@ fun SharedMapScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("Escolher Outro Local no Mapa", color = colors.textPrimary, fontSize = 12.sp)
+                            Text(
+                                text = "Escolher local tocando no mapa",
+                                color = colors.highlightText,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
 
                         if (confirmedMeetingPointName != null) {
-                            Spacer(Modifier.height(6.dp))
                             TextButton(
                                 onClick = {
                                     onClearMeetingPoint()
                                     showMeetingPointModal = false
                                 },
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                                modifier = Modifier.align(Alignment.Start),
+                                contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp)
                             ) {
-                                Text("Remover Ponto Confirmado", color = colors.danger, fontSize = 12.sp)
+                                Text("Remover ponto atual", color = colors.danger, fontSize = 12.sp)
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (selectedMp != null) {
-                            Button(
-                                onClick = {
-                                    onConfirmMeetingPointOption(selectedMp)
-                                    showMeetingPointModal = false
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Confirmar p/ Grupo", color = colors.onAccent, fontWeight = FontWeight.Bold)
-                            }
+                    if (selectedMp != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             OutlinedButton(
                                 onClick = {
                                     showMeetingPointModal = false
@@ -1276,24 +1033,25 @@ fun SharedMapScreen(
                                 },
                                 border = BorderStroke(1.dp, colors.borderStrong),
                                 shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.weight(1f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.Navigation,
-                                    contentDescription = null,
-                                    tint = colors.highlightText,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text("Guiar no Mapa", color = colors.highlightText, fontWeight = FontWeight.Bold)
+                                Text("Guiar", color = colors.highlightText, fontWeight = FontWeight.Bold)
                             }
-                        } else {
-                            TextButton(
-                                onClick = { showMeetingPointModal = false },
-                                modifier = Modifier.align(Alignment.End)
+                            Button(
+                                onClick = {
+                                    onConfirmMeetingPointOption(selectedMp)
+                                    showMeetingPointModal = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.weight(1.3f)
                             ) {
-                                Text("Fechar", color = colors.textSecondary)
+                                Text("Confirmar", color = colors.onAccent, fontWeight = FontWeight.Bold)
                             }
+                        }
+                    } else {
+                        TextButton(onClick = { showMeetingPointModal = false }) {
+                            Text("Fechar", color = colors.textSecondary)
                         }
                     }
                 }
@@ -1303,14 +1061,79 @@ fun SharedMapScreen(
 }
 
 @Composable
+private fun MapTopStatusPill(
+    icon: ImageVector,
+    iconTint: Color,
+    borderColor: Color,
+    text: String,
+    actionLabel: String?,
+    actionBg: Color,
+    actionTextColor: Color,
+    onPillClick: () -> Unit,
+    onActionClick: () -> Unit
+) {
+    val colors = LetsDriveThemeTokens.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 8.dp)
+            .heightIn(min = 44.dp)
+            .shadow(4.dp, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.surface.copy(alpha = 0.96f))
+            .border(1.dp, borderColor, RoundedCornerShape(14.dp))
+            .clickable { onPillClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f).padding(end = 8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = text,
+                color = colors.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (!actionLabel.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(actionBg)
+                    .clickable { onActionClick() }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = actionLabel,
+                    color = actionTextColor,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun InAppTurnByTurnBanner(
     guidance: LiveNavigationGuidance,
     isRecalculating: Boolean,
-    speedKmh: Int,
     isVoiceEnabled: Boolean,
-    onToggleVoice: () -> Unit,
-    onStopNavigation: () -> Unit,
-    onOpenMeetingPoints: () -> Unit
+    onToggleVoice: () -> Unit
 ) {
     val colors = LetsDriveThemeTokens.colors
     val bannerBg = if (colors.isDark) Color(0xFF0E141B) else Color(0xFF0F172A)
@@ -1319,7 +1142,7 @@ private fun InAppTurnByTurnBanner(
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = bannerBg.copy(alpha = 0.97f),
-        border = BorderStroke(1.5.dp, colors.accent.copy(alpha = 0.75f)),
+        border = BorderStroke(1.2.dp, colors.accent.copy(alpha = 0.75f)),
         shadowElevation = 8.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -1330,8 +1153,8 @@ private fun InAppTurnByTurnBanner(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .clip(RoundedCornerShape(14.dp))
+                        .size(46.dp)
+                        .clip(RoundedCornerShape(13.dp))
                         .background(colors.accent),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1339,7 +1162,7 @@ private fun InAppTurnByTurnBanner(
                         imageVector = maneuverIconFor(guidance.currentStep.direction),
                         contentDescription = guidance.currentStep.instruction,
                         tint = colors.onAccent,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(26.dp)
                     )
                 }
 
@@ -1349,7 +1172,7 @@ private fun InAppTurnByTurnBanner(
                     Text(
                         text = guidance.formattedDistanceToManeuver,
                         color = Color.White,
-                        fontSize = 20.sp,
+                        fontSize = 22.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
@@ -1362,54 +1185,26 @@ private fun InAppTurnByTurnBanner(
                     )
                 }
 
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
 
-                Column(
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    onClick = onToggleVoice,
+                    shape = CircleShape,
+                    color = bannerSurface,
+                    modifier = Modifier.size(38.dp)
                 ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            onClick = onToggleVoice,
-                            shape = RoundedCornerShape(10.dp),
-                            color = bannerSurface
-                        ) {
-                            Icon(
-                                imageVector = if (isVoiceEnabled) {
-                                    Icons.AutoMirrored.Filled.VolumeUp
-                                } else {
-                                    Icons.AutoMirrored.Filled.VolumeOff
-                                },
-                                contentDescription = if (isVoiceEnabled) "Silenciar voz" else "Ativar voz",
-                                tint = if (isVoiceEnabled) colors.accent else Color(0xFF94A3B8),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp).size(16.dp)
-                            )
-                        }
-                        Surface(
-                            onClick = onStopNavigation,
-                            shape = RoundedCornerShape(10.dp),
-                            color = bannerSurface
-                        ) {
-                            Text(
-                                text = "Sair",
-                                color = Color(0xFFF87171),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isVoiceEnabled) {
+                                Icons.AutoMirrored.Filled.VolumeUp
+                            } else {
+                                Icons.AutoMirrored.Filled.VolumeOff
+                            },
+                            contentDescription = if (isVoiceEnabled) "Silenciar voz" else "Ativar voz",
+                            tint = if (isVoiceEnabled) colors.accent else Color(0xFF94A3B8),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    Text(
-                        text = "${speedKmh.coerceAtLeast(0)} km/h",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
             }
 
@@ -1422,12 +1217,11 @@ private fun InAppTurnByTurnBanner(
                         .clip(RoundedCornerShape(10.dp))
                         .background(bannerSurface)
                         .padding(horizontal = 10.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = when {
-                            isRecalculating -> "Recalculando rota no app..."
+                            isRecalculating -> "Recalculando rota..."
                             nextStep != null -> "Depois: ${nextStep.instruction}"
                             else -> ""
                         },
@@ -1435,15 +1229,7 @@ private fun InAppTurnByTurnBanner(
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
-                    )
-                    Text(
-                        text = "Reencontro",
-                        color = colors.accent,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { onOpenMeetingPoints() }
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

@@ -11,6 +11,9 @@ import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.TransportAvatarType
 import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.model.VehicleSelection
+import com.letsdrive.app.ui.components.compactMapMeetingPointLabel
+import com.letsdrive.app.ui.components.compactMapParticipantLabel
+import com.letsdrive.app.ui.screens.formatCleanParticipantTitle
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -166,5 +169,18 @@ class VoiceAvatarAndMeetingPointFixTest {
                 )
             }
         }
+    }
+
+    @Test
+    fun compactMapAndListLabelsStayClean() {
+        assertEquals("Você", compactMapParticipantLabel("Você (Anderson)", isSelf = true))
+        assertEquals("Você • Parada", compactMapParticipantLabel("Você (Anderson)", isSelf = true, quickBadge = "Parada"))
+        assertEquals("Lucas", compactMapParticipantLabel("Lucas", isSelf = false))
+        assertEquals("Motorista Demo", compactMapParticipantLabel("Motorista Demo", isSelf = false))
+        assertEquals("Anderson (Você)", formatCleanParticipantTitle("Você (Anderson)", isSelf = true))
+        assertEquals("Você", formatCleanParticipantTitle("Você", isSelf = true))
+        assertEquals("Motorista Demo", formatCleanParticipantTitle("Motorista Demo", isSelf = false))
+        assertEquals("Posto Shell", compactMapMeetingPointLabel("Posto Shell"))
+        assertEquals("Reencontro", compactMapMeetingPointLabel("Parada em Avenida Duque de Caxias"))
     }
 }
