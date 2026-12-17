@@ -12,7 +12,8 @@ kotlinx-serialization = "1.8.0"
 ktor = "3.1.1"
 play-services-code-scanner = "16.1.0"
 supabase = "3.1.1"
-mapbox-maps = "11.11.0"
+mapbox-maps = "11.14.0"
+mapbox-navigation = "3.11.0"
 play-services-location = "21.3.0"
 
 [libraries]
@@ -31,6 +32,9 @@ ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "kto
 ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
 ktor-client-js = { module = "io.ktor:ktor-client-js", version.ref = "ktor" }
 mapbox-maps-android = { module = "com.mapbox.maps:android", version.ref = "mapbox-maps" }
+mapbox-navigation-core = { module = "com.mapbox.navigationcore:navigation", version.ref = "mapbox-navigation" }
+mapbox-navigation-ui-maps = { module = "com.mapbox.navigationcore:ui-maps", version.ref = "mapbox-navigation" }
+mapbox-navigation-tripdata = { module = "com.mapbox.navigationcore:tripdata", version.ref = "mapbox-navigation" }
 play-services-location = { module = "com.google.android.gms:play-services-location", version.ref = "play-services-location" }
 play-services-code-scanner = { module = "com.google.android.gms:play-services-code-scanner", version.ref = "play-services-code-scanner" }
 

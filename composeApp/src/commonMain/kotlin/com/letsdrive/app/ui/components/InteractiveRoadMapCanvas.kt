@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GeoSpatialCalculator
+import com.letsdrive.app.data.location.LiveNavigationGuidance
 import com.letsdrive.app.data.location.SmoothVehicleMotion
 import com.letsdrive.app.data.location.SmoothedParticipantPose
 import com.letsdrive.app.model.LatLng
@@ -193,20 +194,23 @@ fun InteractiveRoadMapCanvas(
     nextManeuverPoint: LatLng? = null,
     interactiveGestures: Boolean = true,
     showMapControls: Boolean = true,
+    isVoiceGuidanceEnabled: Boolean = true,
+    onSdkGuidanceUpdated: ((LiveNavigationGuidance) -> Unit)? = null,
     onSelectParticipant: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = LetsDriveThemeTokens.colors
     val density = LocalDensity.current.density
+    val useNativeMap = isNativeVectorMapAvailable()
     val currentParticipants by rememberUpdatedState(participants)
     val currentGeometry by rememberUpdatedState(routeGeometry)
     val currentNavPolyline by rememberUpdatedState(navigationPolyline)
     val currentIsNavigating by rememberUpdatedState(isNavigating)
 
-    // Loop contínuo a 60 FPS para suavizar movimento e fazer map-matching na rota
+    // Loop em Compose só roda quando não há motor nativo C++ (ex: iOS/Web); no Android o Navigation SDK roda em C++
     var smoothedPoses by remember { mutableStateOf<Map<String, SmoothedParticipantPose>>(emptyMap()) }
-    LaunchedEffect(participants.isNotEmpty()) {
-        if (participants.isEmpty()) {
+    LaunchedEffect(participants.isNotEmpty(), useNativeMap) {
+        if (useNativeMap || participants.isEmpty()) {
             smoothedPoses = emptyMap()
             return@LaunchedEffect
         }
@@ -257,7 +261,7 @@ fun InteractiveRoadMapCanvas(
         }
     }
 
-    if (isNativeVectorMapAvailable()) {
+    if (useNativeMap) {
         NativeVectorMapView(
             participants = participants,
             smoothedPoses = smoothedPoses,
@@ -281,6 +285,8 @@ fun InteractiveRoadMapCanvas(
             interactiveGestures = interactiveGestures,
             showMapControls = showMapControls,
             isDarkTheme = colors.isDark,
+            isVoiceGuidanceEnabled = isVoiceGuidanceEnabled,
+            onSdkGuidanceUpdated = onSdkGuidanceUpdated,
             onSelectParticipant = onSelectParticipant,
             modifier = modifier
         )

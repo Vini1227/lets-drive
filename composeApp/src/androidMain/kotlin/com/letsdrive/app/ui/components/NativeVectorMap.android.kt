@@ -7,28 +7,37 @@ import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.graphics.Typeface
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Navigation
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -44,9 +53,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.letsdrive.app.BuildKonfig
+import com.letsdrive.app.data.location.AndroidLocationHolder
 import com.letsdrive.app.data.location.GeoSpatialCalculator
+import com.letsdrive.app.data.location.InAppNavigationEngine
+import com.letsdrive.app.data.location.LiveNavigationGuidance
+import com.letsdrive.app.data.location.NavigationLaneGuidance
+import com.letsdrive.app.data.location.NavigationStep
 import com.letsdrive.app.data.location.SmoothedParticipantPose
+import com.letsdrive.app.data.voice.PlatformVoiceSpeaker
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
@@ -54,30 +70,67 @@ import com.letsdrive.app.model.ParticipantStatus
 import com.letsdrive.app.model.TransportAvatarType
 import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
-import com.mapbox.android.gestures.MoveGestureDetector
+import com.mapbox.api.directions.v5.DirectionsCriteria
+import com.mapbox.api.directions.v5.models.BannerComponents
+import com.mapbox.api.directions.v5.models.RouteOptions
+import com.mapbox.api.directions.v5.models.VoiceInstructions
 import com.mapbox.common.MapboxOptions
+import com.mapbox.common.location.Location as MapboxLocation
 import com.mapbox.geojson.Point
 import com.mapbox.maps.CameraOptions
 import com.mapbox.maps.EdgeInsets
+import com.mapbox.maps.ImageHolder
 import com.mapbox.maps.MapView
 import com.mapbox.maps.Style
+import com.mapbox.maps.plugin.LocationPuck2D
+import com.mapbox.maps.plugin.PuckBearing
 import com.mapbox.maps.plugin.animation.MapAnimationOptions.Companion.mapAnimationOptions
+import com.mapbox.maps.plugin.animation.camera
 import com.mapbox.maps.plugin.animation.easeTo
 import com.mapbox.maps.plugin.annotation.annotations
 import com.mapbox.maps.plugin.annotation.generated.OnPointAnnotationClickListener
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotation
-import com.mapbox.maps.plugin.annotation.generated.PointAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.PointAnnotationOptions
-import com.mapbox.maps.plugin.annotation.generated.PolylineAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.PolylineAnnotationOptions
 import com.mapbox.maps.plugin.annotation.generated.createPointAnnotationManager
 import com.mapbox.maps.plugin.annotation.generated.createPolylineAnnotationManager
 import com.mapbox.maps.plugin.attribution.attribution
 import com.mapbox.maps.plugin.compass.compass
-import com.mapbox.maps.plugin.gestures.OnMoveListener
 import com.mapbox.maps.plugin.gestures.gestures
+import com.mapbox.maps.plugin.locationcomponent.location
 import com.mapbox.maps.plugin.logo.logo
 import com.mapbox.maps.plugin.scalebar.scalebar
+import com.mapbox.navigation.base.extensions.applyDefaultNavigationOptions
+import com.mapbox.navigation.base.formatter.DistanceFormatterOptions
+import com.mapbox.navigation.base.formatter.UnitType
+import com.mapbox.navigation.base.options.NavigationOptions
+import com.mapbox.navigation.base.route.NavigationRoute
+import com.mapbox.navigation.base.route.NavigationRouterCallback
+import com.mapbox.navigation.base.route.RouterFailure
+import com.mapbox.navigation.base.trip.model.RouteProgress
+import com.mapbox.navigation.core.MapboxNavigation
+import com.mapbox.navigation.core.directions.session.RoutesObserver
+import com.mapbox.navigation.core.lifecycle.MapboxNavigationApp
+import com.mapbox.navigation.core.lifecycle.MapboxNavigationObserver
+import com.mapbox.navigation.core.trip.session.LocationMatcherResult
+import com.mapbox.navigation.core.trip.session.LocationObserver
+import com.mapbox.navigation.core.trip.session.RouteProgressObserver
+import com.mapbox.navigation.core.trip.session.VoiceInstructionsObserver
+import com.mapbox.navigation.tripdata.speedlimit.api.MapboxSpeedInfoApi
+import com.mapbox.navigation.ui.maps.camera.NavigationCamera
+import com.mapbox.navigation.ui.maps.camera.data.MapboxNavigationViewportDataSource
+import com.mapbox.navigation.ui.maps.camera.lifecycle.NavigationBasicGesturesHandler
+import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraState
+import com.mapbox.navigation.ui.maps.camera.state.NavigationCameraStateChangedObserver
+import com.mapbox.navigation.ui.maps.location.NavigationLocationProvider
+import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowApi
+import com.mapbox.navigation.ui.maps.route.arrow.api.MapboxRouteArrowView
+import com.mapbox.navigation.ui.maps.route.arrow.model.RouteArrowOptions
+import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineApi
+import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineView
+import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
+import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
+import kotlin.math.roundToInt
 
 private enum class MapboxVectorLayerStyle(
     val label: String,
@@ -118,10 +171,13 @@ actual fun NativeVectorMapView(
     interactiveGestures: Boolean,
     showMapControls: Boolean,
     isDarkTheme: Boolean,
+    isVoiceGuidanceEnabled: Boolean,
+    onSdkGuidanceUpdated: ((LiveNavigationGuidance) -> Unit)?,
     onSelectParticipant: (String) -> Unit,
     modifier: Modifier
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current.density
     val colors = LetsDriveThemeTokens.colors
 
@@ -135,30 +191,41 @@ actual fun NativeVectorMapView(
     }
     val activeStyle = manualStyleOverride ?: defaultLayerStyle
 
-    var isFollowingSelf by remember { mutableStateOf(false) }
-    var is3DEnabled by remember { mutableStateOf(true) }
-    var hasInitializedCamera by remember { mutableStateOf(false) }
     var currentZoom by remember { mutableDoubleStateOf(13.0) }
-    var lastCameraPushMs by remember { mutableStateOf(0L) }
+    var hasInitializedCamera by remember { mutableStateOf(false) }
+    var hasNativeRouteLine by remember { mutableStateOf(false) }
+    var cameraState by remember { mutableStateOf(NavigationCameraState.IDLE) }
+    var liveSpeedKmh by remember { mutableIntStateOf(0) }
+    var speedLimitKmh by remember { mutableStateOf<Int?>(null) }
 
     val currentParticipants by rememberUpdatedState(participants)
     val currentOrigin by rememberUpdatedState(originCoordinates)
     val currentDest by rememberUpdatedState(destinationCoordinates)
+    val currentDestName by rememberUpdatedState(destinationName)
     val currentStop by rememberUpdatedState(intermediateStopCoordinates)
     val currentGeometry by rememberUpdatedState(routeGeometry)
     val currentMeetingPoint by rememberUpdatedState(meetingPointCoordinates)
     val currentIsPicking by rememberUpdatedState(isPickingLocationOnMap)
     val currentOnPicked by rememberUpdatedState(onMapLocationPicked)
+    val currentIsNavigating by rememberUpdatedState(isNavigating)
+    val currentIsVoiceEnabled by rememberUpdatedState(isVoiceGuidanceEnabled)
+    val currentOnSdkGuidance by rememberUpdatedState(onSdkGuidanceUpdated)
     val currentOnSelectParticipant by rememberUpdatedState(onSelectParticipant)
 
     val bitmapCache = remember { mutableMapOf<String, Bitmap>() }
     val participantAnnotationById = remember { mutableMapOf<String, PointAnnotation>() }
+    val participantBitmapKeyById = remember { mutableMapOf<String, String>() }
     val annotationIdToParticipantId = remember { mutableMapOf<String, String>() }
 
     remember {
         val token = BuildKonfig.MAPBOX_ACCESS_TOKEN.trim()
         if (token.isNotEmpty()) {
             MapboxOptions.accessToken = token
+        }
+        if (!MapboxNavigationApp.isSetup()) {
+            MapboxNavigationApp.setup {
+                NavigationOptions.Builder(context.applicationContext).build()
+            }
         }
         true
     }
@@ -168,6 +235,43 @@ actual fun NativeVectorMapView(
             scalebar.enabled = false
             compass.enabled = false
         }
+    }
+
+    val navigationLocationProvider = remember { NavigationLocationProvider() }
+    val viewportDataSource = remember(mapView) {
+        MapboxNavigationViewportDataSource(mapView.mapboxMap)
+    }
+    val navigationCamera = remember(mapView, viewportDataSource) {
+        NavigationCamera(
+            mapboxMap = mapView.mapboxMap,
+            cameraPlugin = mapView.camera,
+            viewportDataSource = viewportDataSource
+        )
+    }
+    val routeLineApi = remember(context) {
+        MapboxRouteLineApi(
+            MapboxRouteLineApiOptions.Builder()
+                .vanishingRouteLineEnabled(true)
+                .build()
+        )
+    }
+    val routeLineView = remember(context) {
+        MapboxRouteLineView(
+            MapboxRouteLineViewOptions.Builder(context)
+                .build()
+        )
+    }
+    val routeArrowApi = remember { MapboxRouteArrowApi() }
+    val routeArrowView = remember(context) {
+        MapboxRouteArrowView(
+            RouteArrowOptions.Builder(context).build()
+        )
+    }
+    val speedInfoApi = remember { MapboxSpeedInfoApi() }
+    val distanceFormatterOptions = remember(context) {
+        DistanceFormatterOptions.Builder(context)
+            .unitType(UnitType.METRIC)
+            .build()
     }
 
     val polylineManager = remember(mapView) {
@@ -180,7 +284,28 @@ actual fun NativeVectorMapView(
         mapView.annotations.createPointAnnotationManager()
     }
 
+    var attachedNavigation by remember { mutableStateOf<MapboxNavigation?>(null) }
+    var lastRequestedRouteKey by remember { mutableStateOf<String?>(null) }
+
+    fun applyViewportPadding(isControlsVisible: Boolean) {
+        viewportDataSource.followingPadding = EdgeInsets(
+            168.0 * density,
+            24.0 * density,
+            210.0 * density,
+            24.0 * density
+        )
+        val topOv = if (isControlsVisible) 98.0 * density else 28.0 * density
+        val botOv = if (isControlsVisible) 136.0 * density else 28.0 * density
+        val sideOv = if (isControlsVisible) 44.0 * density else 28.0 * density
+        viewportDataSource.overviewPadding = EdgeInsets(topOv, sideOv, botOv, sideOv)
+        viewportDataSource.evaluate()
+    }
+
     fun fitFullRoute(animated: Boolean = true) {
+        if (hasNativeRouteLine) {
+            navigationCamera.requestNavigationCameraToOverview()
+            return
+        }
         val routeSpanKm = GeoSpatialCalculator.distanceKm(currentOrigin, currentDest).coerceAtLeast(5.0)
         val maxPeerRadiusKm = maxOf(routeSpanKm * 2.0, 80.0)
         val points = buildList {
@@ -199,6 +324,7 @@ actual fun NativeVectorMapView(
         }
         if (points.isEmpty()) return
 
+        navigationCamera.requestNavigationCameraToIdle()
         val topPad = if (showMapControls) 96.0 * density else 28.0 * density
         val bottomPad = if (showMapControls) 132.0 * density else 28.0 * density
         val sidePad = if (showMapControls) 44.0 * density else 28.0 * density
@@ -227,9 +353,44 @@ actual fun NativeVectorMapView(
         }
     }
 
-    // Estilo do mapa + margens de atribuição Mapbox
+    // Configura puck nativo C++ em 60/120 FPS com ícone Carro | Moto | Pessoa do usuário atual
+    val selfParticipant = participants.firstOrNull { it.isCurrentUser }
+    val selfAvatarType = VehicleCatalog.detectAvatarType(selfParticipant?.vehicleLabel.orEmpty())
+    val isSelfSeparated = selfParticipant?.status == ParticipantStatus.SEPARATED
+    LaunchedEffect(selfAvatarType, isSelfSeparated, activeStyle) {
+        val darkUi = !activeStyle.isLight
+        val puckKey = "self_puck_${selfAvatarType.name}_${isSelfSeparated}_$darkUi"
+        val selfBmp = bitmapCache.getOrPut(puckKey) {
+            createNativeSelfPuckBitmap(
+                density = density,
+                avatarType = selfAvatarType,
+                isSeparated = isSelfSeparated,
+                isDarkSurface = darkUi
+            )
+        }
+        mapView.location.apply {
+            setLocationProvider(navigationLocationProvider)
+            locationPuck = LocationPuck2D(
+                bearingImage = ImageHolder.from(selfBmp)
+            )
+            puckBearing = PuckBearing.COURSE
+            puckBearingEnabled = true
+            enabled = true
+        }
+    }
+
+    // Estilo do mapa + margens de atribuição Mapbox + reaplicação de linha/setas ao trocar estilo
     LaunchedEffect(activeStyle.styleUri, showMapControls, density) {
-        mapView.mapboxMap.loadStyle(activeStyle.styleUri)
+        applyViewportPadding(showMapControls)
+        mapView.mapboxMap.loadStyle(activeStyle.styleUri) { loadedStyle ->
+            val currentNav = attachedNavigation
+            val navRoutes = currentNav?.getNavigationRoutes().orEmpty()
+            if (navRoutes.isNotEmpty()) {
+                routeLineApi.setNavigationRoutes(navRoutes) { drawData ->
+                    routeLineView.renderRouteDrawData(loadedStyle, drawData)
+                }
+            }
+        }
         val bottomMargin = if (showMapControls) 104f * density else 8f * density
         mapView.logo.marginBottom = bottomMargin
         mapView.logo.marginLeft = 10f * density
@@ -237,7 +398,237 @@ actual fun NativeVectorMapView(
         mapView.attribution.marginLeft = 96f * density
     }
 
-    // Gestos e listeners
+    // Ciclo de vida oficial do MapboxNavigationApp + Observers nativos v3.11.0
+    DisposableEffect(lifecycleOwner, mapView) {
+        MapboxNavigationApp.attach(lifecycleOwner)
+
+        val gesturesHandler = NavigationBasicGesturesHandler(navigationCamera)
+        mapView.camera.addCameraAnimationsLifecycleListener(gesturesHandler)
+
+        val camStateObserver = NavigationCameraStateChangedObserver { newState ->
+            cameraState = newState
+        }
+        navigationCamera.registerNavigationCameraStateChangeObserver(camStateObserver)
+
+        val locationObserver = object : LocationObserver {
+            override fun onNewRawLocation(rawLocation: MapboxLocation) {}
+
+            override fun onNewLocationMatcherResult(locationMatcherResult: LocationMatcherResult) {
+                val enhanced: MapboxLocation = locationMatcherResult.enhancedLocation
+                navigationLocationProvider.changePosition(
+                    location = enhanced,
+                    keyPoints = locationMatcherResult.keyPoints
+                )
+                viewportDataSource.onLocationChanged(enhanced)
+                viewportDataSource.evaluate()
+
+                mapView.mapboxMap.style?.let { style ->
+                    val traveledUpdate = routeLineApi.updateTraveledRouteLine(
+                        Point.fromLngLat(enhanced.longitude, enhanced.latitude)
+                    )
+                    routeLineView.renderRouteLineUpdate(style, traveledUpdate)
+                }
+
+                val speedVal = speedInfoApi.updatePostedAndCurrentSpeed(
+                    locationMatcherResult,
+                    distanceFormatterOptions
+                )
+                val speedKmh = speedVal?.currentSpeed
+                    ?: (((enhanced.speed ?: 0.0) * 3.6).roundToInt().coerceAtLeast(0))
+                val postedLimit = speedVal?.postedSpeed
+                liveSpeedKmh = speedKmh
+                speedLimitKmh = postedLimit
+
+                val bearing = enhanced.bearing?.toFloat()
+                AndroidLocationHolder.emitEnhancedNavigationSample(
+                    coordinates = LatLng(enhanced.latitude, enhanced.longitude),
+                    speedKmh = speedKmh,
+                    bearingDegrees = bearing
+                )
+            }
+        }
+
+        val routesObserver = RoutesObserver { result ->
+            val routes = result.navigationRoutes
+            hasNativeRouteLine = routes.isNotEmpty()
+            if (routes.isNotEmpty()) {
+                routeLineApi.setNavigationRoutes(routes) { drawData ->
+                    mapView.mapboxMap.style?.let { style ->
+                        routeLineView.renderRouteDrawData(style, drawData)
+                    }
+                }
+                viewportDataSource.onRouteChanged(routes.first())
+                viewportDataSource.evaluate()
+                if (currentIsNavigating) {
+                    navigationCamera.requestNavigationCameraToFollowing()
+                }
+            } else {
+                routeLineApi.clearRouteLine { clearData ->
+                    mapView.mapboxMap.style?.let { style ->
+                        routeLineView.renderClearRouteLineValue(style, clearData)
+                    }
+                }
+                val arrowClear = routeArrowApi.clearArrows()
+                mapView.mapboxMap.style?.let { style ->
+                    routeArrowView.render(style, arrowClear)
+                }
+                viewportDataSource.clearRouteData()
+                viewportDataSource.evaluate()
+            }
+        }
+
+        val routeProgressObserver = RouteProgressObserver { progress ->
+            viewportDataSource.onRouteProgressChanged(progress)
+            viewportDataSource.evaluate()
+
+            mapView.mapboxMap.style?.let { style ->
+                routeLineApi.updateWithRouteProgress(progress) { update ->
+                    routeLineView.renderRouteLineUpdate(style, update)
+                }
+                val arrowUpdate = routeArrowApi.addUpcomingManeuverArrow(progress)
+                routeArrowView.renderManeuverUpdate(style, arrowUpdate)
+            }
+
+            if (currentIsNavigating) {
+                val guidance = buildGuidanceFromMapboxProgress(
+                    progress = progress,
+                    destinationLabel = currentDestName.ifBlank { "Destino" },
+                    speedKmh = liveSpeedKmh,
+                    speedLimitKmh = speedLimitKmh
+                )
+                currentOnSdkGuidance?.invoke(guidance)
+            }
+        }
+
+        val voiceObserver = VoiceInstructionsObserver { voiceInstructions: VoiceInstructions ->
+            if (currentIsNavigating && currentIsVoiceEnabled) {
+                val announcement = voiceInstructions.announcement()
+                if (!announcement.isNullOrBlank()) {
+                    PlatformVoiceSpeaker.speak(announcement, flush = true)
+                }
+            }
+        }
+
+        val navObserver = object : MapboxNavigationObserver {
+            override fun onAttached(mapboxNavigation: MapboxNavigation) {
+                attachedNavigation = mapboxNavigation
+                mapboxNavigation.registerLocationObserver(locationObserver)
+                mapboxNavigation.registerRoutesObserver(routesObserver)
+                mapboxNavigation.registerRouteProgressObserver(routeProgressObserver)
+                mapboxNavigation.registerVoiceInstructionsObserver(voiceObserver)
+                if (AndroidLocationHolder.hasLocationPermission()) {
+                    runCatching { mapboxNavigation.startTripSession() }
+                }
+            }
+
+            override fun onDetached(mapboxNavigation: MapboxNavigation) {
+                mapboxNavigation.unregisterLocationObserver(locationObserver)
+                mapboxNavigation.unregisterRoutesObserver(routesObserver)
+                mapboxNavigation.unregisterRouteProgressObserver(routeProgressObserver)
+                mapboxNavigation.unregisterVoiceInstructionsObserver(voiceObserver)
+                runCatching { mapboxNavigation.setNavigationRoutes(emptyList()) }
+                runCatching { mapboxNavigation.stopTripSession() }
+                if (attachedNavigation === mapboxNavigation) {
+                    attachedNavigation = null
+                }
+            }
+        }
+
+        MapboxNavigationApp.registerObserver(navObserver)
+
+        onDispose {
+            navigationCamera.unregisterNavigationCameraStateChangeObserver(camStateObserver)
+            mapView.camera.removeCameraAnimationsLifecycleListener(gesturesHandler)
+            MapboxNavigationApp.unregisterObserver(navObserver)
+            routeLineApi.cancel()
+            routeLineView.cancel()
+        }
+    }
+
+    // Garante startTripSession se a permissão de localização for concedida após abrir o mapa
+    LaunchedEffect(attachedNavigation) {
+        val nav = attachedNavigation ?: return@LaunchedEffect
+        AndroidLocationHolder.permissionEpoch.collect {
+            if (AndroidLocationHolder.hasLocationPermission()) {
+                runCatching { nav.startTripSession() }
+            }
+        }
+    }
+
+    // Solicita rota oficial Mapbox v3 com trânsito, faixas e instruções em pt-BR
+    val activeTargetCoords = if (currentIsNavigating && currentMeetingPoint != null) {
+        currentMeetingPoint ?: destinationCoordinates
+    } else {
+        destinationCoordinates
+    }
+    val routeRequestOrigin = selfParticipant?.location ?: originCoordinates
+    val routeRequestKey = buildString {
+        append(((routeRequestOrigin.latitude * 500.0).roundToInt()))
+        append(',')
+        append(((routeRequestOrigin.longitude * 500.0).roundToInt()))
+        append("->")
+        append(if (isNavigating && intermediateStopCoordinates == null) "nav:" else "view:")
+        if (intermediateStopCoordinates != null && activeTargetCoords == destinationCoordinates) {
+            append(((intermediateStopCoordinates.latitude * 1000.0).roundToInt()))
+            append(',')
+            append(((intermediateStopCoordinates.longitude * 1000.0).roundToInt()))
+            append("->")
+        }
+        append(((activeTargetCoords.latitude * 1000.0).roundToInt()))
+        append(',')
+        append(((activeTargetCoords.longitude * 1000.0).roundToInt()))
+    }
+
+    LaunchedEffect(attachedNavigation, routeRequestKey, isNavigating) {
+        val nav = attachedNavigation ?: return@LaunchedEffect
+        if (!isNavigating && lastRequestedRouteKey != null && lastRequestedRouteKey!!.endsWith(routeRequestKey.substringAfter("->"))) {
+            return@LaunchedEffect
+        }
+        lastRequestedRouteKey = routeRequestKey
+
+        val waypoints = buildList {
+            add(Point.fromLngLat(routeRequestOrigin.longitude, routeRequestOrigin.latitude))
+            if (intermediateStopCoordinates != null && activeTargetCoords == destinationCoordinates) {
+                add(Point.fromLngLat(intermediateStopCoordinates.longitude, intermediateStopCoordinates.latitude))
+            }
+            add(Point.fromLngLat(activeTargetCoords.longitude, activeTargetCoords.latitude))
+        }
+        if (waypoints.size < 2) return@LaunchedEffect
+
+        val routeOptions = RouteOptions.builder()
+            .applyDefaultNavigationOptions()
+            .coordinatesList(waypoints)
+            .language("pt-BR")
+            .voiceUnits(DirectionsCriteria.METRIC)
+            .steps(true)
+            .bannerInstructions(true)
+            .voiceInstructions(true)
+            .build()
+
+        nav.requestRoutes(
+            routeOptions,
+            object : NavigationRouterCallback {
+                override fun onRoutesReady(routes: List<NavigationRoute>, routerOrigin: String) {
+                    nav.setNavigationRoutes(routes)
+                }
+
+                override fun onFailure(reasons: List<RouterFailure>, routeOptions: RouteOptions) {}
+
+                override fun onCanceled(routeOptions: RouteOptions, routerOrigin: String) {}
+            }
+        )
+    }
+
+    // Entra/sai do modo Following na NavigationCamera ao iniciar ou encerrar navegação
+    LaunchedEffect(isNavigating) {
+        if (isNavigating) {
+            navigationCamera.requestNavigationCameraToFollowing()
+        } else {
+            fitFullRoute(animated = hasInitializedCamera)
+        }
+    }
+
+    // Gestos e cliques no mapa e nos marcadores dos colegas
     DisposableEffect(mapView, interactiveGestures) {
         mapView.gestures.apply {
             pinchToZoomEnabled = interactiveGestures
@@ -264,16 +655,6 @@ actual fun NativeVectorMapView(
                 false
             }
         }
-        val moveListener = object : OnMoveListener {
-            override fun onMoveBegin(detector: MoveGestureDetector) {
-                if (interactiveGestures && isFollowingSelf) {
-                    isFollowingSelf = false
-                }
-            }
-
-            override fun onMove(detector: MoveGestureDetector): Boolean = false
-            override fun onMoveEnd(detector: MoveGestureDetector) {}
-        }
         val vehicleClickListener = OnPointAnnotationClickListener { annotation ->
             val pid = annotationIdToParticipantId[annotation.id]
             if (pid != null) {
@@ -286,96 +667,48 @@ actual fun NativeVectorMapView(
 
         mapView.gestures.addOnMapClickListener(clickListener)
         mapView.gestures.addOnMapLongClickListener(longClickListener)
-        mapView.gestures.addOnMoveListener(moveListener)
         vehicleManager.addClickListener(vehicleClickListener)
 
         onDispose {
             mapView.gestures.removeOnMapClickListener(clickListener)
             mapView.gestures.removeOnMapLongClickListener(longClickListener)
-            mapView.gestures.removeOnMoveListener(moveListener)
             vehicleManager.removeClickListener(vehicleClickListener)
         }
     }
 
-    // Enquadramento inicial e quando rota muda
+    // Enquadramento inicial e quando rota muda fora da navegação ativa
     LaunchedEffect(originCoordinates, destinationCoordinates, intermediateStopCoordinates, showMapControls) {
-        fitFullRoute(animated = hasInitializedCamera)
+        if (!currentIsNavigating) {
+            fitFullRoute(animated = hasInitializedCamera)
+        }
         hasInitializedCamera = true
     }
 
     // Foco em participante solicitado pela lista/sheet
     LaunchedEffect(focusedParticipantId, focusRequestRevision) {
         val target = participants.firstOrNull { it.id == focusedParticipantId } ?: return@LaunchedEffect
-        val pose = smoothedPoses[target.id]
-        val lat = pose?.location?.latitude ?: target.location.latitude
-        val lon = pose?.location?.longitude ?: target.location.longitude
         if (focusRequestRevision > 0) {
-            isFollowingSelf = target.isCurrentUser
-            val nextZoom = maxOf(mapView.mapboxMap.cameraState.zoom, 15.8)
-            currentZoom = nextZoom
-            mapView.mapboxMap.easeTo(
-                CameraOptions.Builder()
-                    .center(Point.fromLngLat(lon, lat))
-                    .zoom(nextZoom)
-                    .pitch(if (is3DEnabled) 35.0 else 0.0)
-                    .build(),
-                mapAnimationOptions { duration(450L) }
-            )
+            if (target.isCurrentUser) {
+                navigationCamera.requestNavigationCameraToFollowing()
+            } else {
+                navigationCamera.requestNavigationCameraToIdle()
+                val nextZoom = maxOf(mapView.mapboxMap.cameraState.zoom, 15.8)
+                currentZoom = nextZoom
+                mapView.mapboxMap.easeTo(
+                    CameraOptions.Builder()
+                        .center(Point.fromLngLat(target.location.longitude, target.location.latitude))
+                        .zoom(nextZoom)
+                        .pitch(28.0)
+                        .build(),
+                    mapAnimationOptions { duration(450L) }
+                )
+            }
         }
     }
 
-    // Ativa câmera estilo Waze quando entra no modo Navegação
-    LaunchedEffect(isNavigating) {
-        if (isNavigating) {
-            isFollowingSelf = true
-            is3DEnabled = true
-            currentZoom = 17.2
-        }
-    }
-
-    // Câmera 3D contínua seguindo o veículo atual a ~60 FPS
-    val selfParticipant = participants.firstOrNull { it.isCurrentUser }
-    val selfPose = selfParticipant?.let { smoothedPoses[it.id] }
+    // Desenho de fallback quando a rota oficial do SDK ainda não carregou + rotas laranja de desvio dos colegas
     LaunchedEffect(
-        isFollowingSelf,
-        isNavigating,
-        is3DEnabled,
-        selfPose?.location,
-        selfPose?.bearingDegrees
-    ) {
-        if (!isFollowingSelf || selfParticipant == null) return@LaunchedEffect
-        val nowMs = System.currentTimeMillis()
-        if (nowMs - lastCameraPushMs < 90L && !isNavigating) return@LaunchedEffect
-        lastCameraPushMs = nowMs
-
-        val loc = selfPose?.location ?: selfParticipant.location
-        val bearing = selfPose?.bearingDegrees ?: selfParticipant.bearingDegrees
-        val targetZoom = if (isNavigating) maxOf(currentZoom, 17.0) else maxOf(currentZoom, 15.6)
-        val targetPitch = when {
-            !is3DEnabled -> 0.0
-            isNavigating -> 52.0
-            else -> 28.0
-        }
-        val targetBearing = if (isNavigating && bearing != null) bearing.toDouble() else 0.0
-        val camPadding = if (isNavigating) {
-            EdgeInsets(180.0 * density, 24.0 * density, 230.0 * density, 24.0 * density)
-        } else {
-            EdgeInsets(90.0 * density, 24.0 * density, 160.0 * density, 24.0 * density)
-        }
-
-        mapView.mapboxMap.setCamera(
-            CameraOptions.Builder()
-                .center(Point.fromLngLat(loc.longitude, loc.latitude))
-                .zoom(targetZoom)
-                .pitch(targetPitch)
-                .bearing(targetBearing)
-                .padding(camPadding)
-                .build()
-        )
-    }
-
-    // Desenho da Rota Principal, Navegação Ativa e Desvios
-    LaunchedEffect(
+        hasNativeRouteLine,
         routeGeometry,
         originCoordinates,
         destinationCoordinates,
@@ -389,30 +722,9 @@ actual fun NativeVectorMapView(
         val mainLineHex = if (activeStyle.isLight) "#0D9488" else "#10CEAB"
         val outlineHex = if (activeStyle.isLight) "#064E46" else "#071614"
 
-        if (isNavigating && navigationPolyline.size >= 2) {
-            // Trecho já percorrido em contexto discreto
-            polylineManager.create(
-                PolylineAnnotationOptions()
-                    .withPoints(effectiveRoute.map { Point.fromLngLat(it.longitude, it.latitude) })
-                    .withLineColor("#10CEAB")
-                    .withLineOpacity(0.30)
-                    .withLineWidth(5.5)
-            )
-            val navPts = navigationPolyline.map { Point.fromLngLat(it.longitude, it.latitude) }
-            polylineManager.create(
-                PolylineAnnotationOptions()
-                    .withPoints(navPts)
-                    .withLineColor(outlineHex)
-                    .withLineWidth(9.5)
-            )
-            polylineManager.create(
-                PolylineAnnotationOptions()
-                    .withPoints(navPts)
-                    .withLineColor(mainLineHex)
-                    .withLineWidth(6.0)
-            )
-        } else {
-            val pts = effectiveRoute.map { Point.fromLngLat(it.longitude, it.latitude) }
+        if (!hasNativeRouteLine) {
+            val activePts = if (isNavigating && navigationPolyline.size >= 2) navigationPolyline else effectiveRoute
+            val pts = activePts.map { Point.fromLngLat(it.longitude, it.latitude) }
             polylineManager.create(
                 PolylineAnnotationOptions()
                     .withPoints(pts)
@@ -451,7 +763,7 @@ actual fun NativeVectorMapView(
             }
     }
 
-    // Pinos estáticos de Origem, Destino, Parada, Reencontro e Próxima Manobra
+    // Pinos estáticos de Origem, Destino, Parada e Reencontro
     LaunchedEffect(
         originCoordinates,
         destinationCoordinates,
@@ -461,8 +773,6 @@ actual fun NativeVectorMapView(
         meetingPointCoordinates,
         selectedMeetingPointName,
         alternativeMeetingPoints,
-        nextManeuverPoint,
-        isNavigating,
         activeStyle
     ) {
         markerManager.deleteAll()
@@ -528,18 +838,6 @@ actual fun NativeVectorMapView(
             )
         }
 
-        // Próxima manobra na navegação
-        if (isNavigating && nextManeuverPoint != null) {
-            val manBmp = bitmapCache.getOrPut("next_maneuver") {
-                createDotBitmap(density, fillColor = AndroidColor.WHITE, ringColor = AndroidColor.parseColor("#0F172A"), sizeDp = 15f)
-            }
-            markerManager.create(
-                PointAnnotationOptions()
-                    .withPoint(Point.fromLngLat(nextManeuverPoint.longitude, nextManeuverPoint.latitude))
-                    .withIconImage(manBmp)
-            )
-        }
-
         // Destino final
         val destTitle = destinationName.ifBlank { "Destino" }
         val destBmp = bitmapCache.getOrPut("dest_${destTitle}_$darkUi") {
@@ -558,11 +856,13 @@ actual fun NativeVectorMapView(
         )
     }
 
-    // Marcadores de veículos atualizados suavemente a 60 FPS (sem realocar Bitmap por frame)
-    LaunchedEffect(participants, smoothedPoses, focusedParticipantId, activeStyle) {
-        val activeIds = participants.map { it.id }.toSet()
+    // Marcadores dos colegas (o veículo do usuário atual usa LocationPuck2D nativo C++ a 60/120 FPS)
+    LaunchedEffect(participants, focusedParticipantId, activeStyle) {
+        val remotePeers = participants.filter { !it.isCurrentUser }
+        val activeIds = remotePeers.map { it.id }.toSet()
         val staleIds = participantAnnotationById.keys.filter { it !in activeIds }
         staleIds.forEach { oldId ->
+            participantBitmapKeyById.remove(oldId)
             participantAnnotationById.remove(oldId)?.let { ann ->
                 annotationIdToParticipantId.remove(ann.id)
                 vehicleManager.delete(ann)
@@ -570,34 +870,34 @@ actual fun NativeVectorMapView(
         }
 
         val darkUi = !activeStyle.isLight
-        participants.forEach { p ->
-            val pose = smoothedPoses[p.id]
-            val latLng = pose?.location ?: p.location
-            val bearing = pose?.bearingDegrees ?: p.bearingDegrees ?: 0f
+        remotePeers.forEach { p ->
+            val bearing = p.bearingDegrees ?: 0f
             val isSeparated = p.status == ParticipantStatus.SEPARATED
             val isFocused = focusedParticipantId == p.id
             val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
-            val labelText = compactMapParticipantLabel(p.displayName, p.isCurrentUser, p.quickStatus?.badgeText)
+            val labelText = compactMapParticipantLabel(p.displayName, isSelf = false, quickBadge = p.quickStatus?.badgeText)
 
-            val key = "veh_${p.id}_${avatarType.name}_${labelText}_${p.isCurrentUser}_${isSeparated}_${isFocused}_$darkUi"
+            val key = "veh_${p.id}_${avatarType.name}_${labelText}_${isSeparated}_${isFocused}_$darkUi"
             val bmp = bitmapCache.getOrPut(key) {
                 createVehiclePuckBitmap(
                     density = density,
                     label = labelText,
                     avatarType = avatarType,
-                    isSelf = p.isCurrentUser,
+                    isSelf = false,
                     isSeparated = isSeparated,
                     isFocused = isFocused,
                     isDarkSurface = darkUi
                 )
             }
 
-            val pt = Point.fromLngLat(latLng.longitude, latLng.latitude)
+            val pt = Point.fromLngLat(p.location.longitude, p.location.latitude)
             val existing = participantAnnotationById[p.id]
             if (existing != null) {
                 existing.point = pt
-                existing.iconImageBitmap = bmp
-                existing.iconOffset = listOf(0.0, 12.0)
+                if (participantBitmapKeyById[p.id] != key) {
+                    existing.iconImageBitmap = bmp
+                    participantBitmapKeyById[p.id] = key
+                }
                 vehicleManager.update(existing)
             } else {
                 val created = vehicleManager.create(
@@ -606,29 +906,30 @@ actual fun NativeVectorMapView(
                         .withIconImage(bmp)
                         .withIconOffset(listOf(0.0, 12.0))
                 )
+                participantBitmapKeyById[p.id] = key
                 participantAnnotationById[p.id] = created
                 annotationIdToParticipantId[created.id] = p.id
             }
 
-            // Seta direcional separada quando em movimento para girar suavemente no ângulo real (bearing)
+            // Seta direcional do colega
             val arrowId = "${p.id}_arrow"
-            val hasDirection = p.bearingDegrees != null || pose?.bearingDegrees != null
+            val hasDirection = p.bearingDegrees != null
             if (hasDirection) {
-                val arrowKey = "arrow_${p.isCurrentUser}_$isSeparated"
+                val arrowKey = "arrow_peer_$isSeparated"
                 val arrowBmp = bitmapCache.getOrPut(arrowKey) {
                     createHeadingArrowBitmap(
                         density = density,
-                        fillColor = when {
-                            isSeparated -> AndroidColor.parseColor("#FF8A2B")
-                            p.isCurrentUser -> AndroidColor.parseColor("#10CEAB")
-                            else -> AndroidColor.parseColor("#38BDF8")
-                        }
+                        fillColor = if (isSeparated) AndroidColor.parseColor("#FF8A2B") else AndroidColor.parseColor("#38BDF8")
                     )
                 }
                 val existingArrow = participantAnnotationById[arrowId]
                 if (existingArrow != null) {
                     existingArrow.point = pt
                     existingArrow.iconRotate = bearing.toDouble()
+                    if (participantBitmapKeyById[arrowId] != arrowKey) {
+                        existingArrow.iconImageBitmap = arrowBmp
+                        participantBitmapKeyById[arrowId] = arrowKey
+                    }
                     vehicleManager.update(existingArrow)
                 } else {
                     val createdArrow = vehicleManager.create(
@@ -637,10 +938,12 @@ actual fun NativeVectorMapView(
                             .withIconImage(arrowBmp)
                             .withIconRotate(bearing.toDouble())
                     )
+                    participantBitmapKeyById[arrowId] = arrowKey
                     participantAnnotationById[arrowId] = createdArrow
                     annotationIdToParticipantId[createdArrow.id] = p.id
                 }
             } else {
+                participantBitmapKeyById.remove(arrowId)
                 participantAnnotationById.remove(arrowId)?.let { oldArrow ->
                     annotationIdToParticipantId.remove(oldArrow.id)
                     vehicleManager.delete(oldArrow)
@@ -656,7 +959,105 @@ actual fun NativeVectorMapView(
         )
 
         if (showMapControls) {
-            // Cápsula discreta à direita (GPS 3D, Enquadrar rota, Camadas)
+            // Canto inferior esquerdo: Botão "Re-centralizar" quando usuário arrasta o mapa OU placa de Velocidade estilo Waze
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .navigationBarsPadding()
+                    .padding(start = 12.dp, bottom = 122.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AnimatedVisibility(visible = isNavigating && cameraState == NavigationCameraState.IDLE) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .shadow(5.dp, RoundedCornerShape(20.dp))
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(colors.surface.copy(alpha = 0.97f))
+                            .border(1.2.dp, colors.accent, RoundedCornerShape(20.dp))
+                            .clickable { navigationCamera.requestNavigationCameraToFollowing() }
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = "Re-centralizar",
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Re-centralizar",
+                            color = colors.highlightText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (isNavigating || liveSpeedKmh >= 3) {
+                    val displayedSpeed = liveSpeedKmh.coerceAtLeast(selfParticipant?.speedKmh ?: 0)
+                    val posted = speedLimitKmh
+                    val isSpeeding = posted != null && displayedSpeed > posted + 5
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (posted != null && posted > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .shadow(4.dp, CircleShape)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(3.5.dp, Color(0xFFDC2626), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "$posted",
+                                    color = Color(0xFF111827),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .shadow(4.dp, RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (isSpeeding) Color(0xFF7F1D1D).copy(alpha = 0.94f)
+                                    else colors.surface.copy(alpha = 0.94f)
+                                )
+                                .border(
+                                    1.dp,
+                                    if (isSpeeding) Color(0xFFEF4444) else colors.borderSubtle,
+                                    RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    text = "$displayedSpeed",
+                                    color = if (isSpeeding) Color.White else colors.textPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "km/h",
+                                    color = if (isSpeeding) Color(0xFFFCA5A5) else colors.textSecondary,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Cápsula discreta à direita (GPS 3D nativo, Enquadrar rota, Camadas)
+            val isCamFollowing = cameraState == NavigationCameraState.FOLLOWING ||
+                cameraState == NavigationCameraState.TRANSITION_TO_FOLLOWING
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -668,26 +1069,14 @@ actual fun NativeVectorMapView(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MapboxControlButton(
-                    icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
-                    contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
-                    tint = if (isFollowingSelf) colors.accent else colors.textPrimary,
+                    icon = if (isCamFollowing) Icons.Default.GpsFixed else Icons.Default.MyLocation,
+                    contentDescription = if (isCamFollowing) "Câmera seguindo" else "Seguir minha localização",
+                    tint = if (isCamFollowing) colors.accent else colors.textPrimary,
                     onClick = {
-                        if (isFollowingSelf) {
-                            isFollowingSelf = false
-                        } else if (selfParticipant != null) {
-                            isFollowingSelf = true
-                            val pose = smoothedPoses[selfParticipant.id]
-                            val loc = pose?.location ?: selfParticipant.location
-                            val nextZ = maxOf(currentZoom, 16.2)
-                            currentZoom = nextZ
-                            mapView.mapboxMap.easeTo(
-                                CameraOptions.Builder()
-                                    .center(Point.fromLngLat(loc.longitude, loc.latitude))
-                                    .zoom(nextZ)
-                                    .pitch(if (is3DEnabled) (if (isNavigating) 52.0 else 32.0) else 0.0)
-                                    .build(),
-                                mapAnimationOptions { duration(350L) }
-                            )
+                        if (isCamFollowing) {
+                            navigationCamera.requestNavigationCameraToOverview()
+                        } else {
+                            navigationCamera.requestNavigationCameraToFollowing()
                         }
                     }
                 )
@@ -696,10 +1085,7 @@ actual fun NativeVectorMapView(
                     icon = Icons.Default.CenterFocusStrong,
                     contentDescription = "Enquadrar rota",
                     tint = colors.textPrimary,
-                    onClick = {
-                        isFollowingSelf = false
-                        fitFullRoute(animated = true)
-                    }
+                    onClick = { fitFullRoute(animated = true) }
                 )
                 HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapboxControlButton(
@@ -714,6 +1100,85 @@ actual fun NativeVectorMapView(
             }
         }
     }
+}
+
+private fun buildGuidanceFromMapboxProgress(
+    progress: RouteProgress,
+    destinationLabel: String,
+    speedKmh: Int,
+    speedLimitKmh: Int?
+): LiveNavigationGuidance {
+    val banner = progress.bannerInstructions
+    val primary = banner?.primary()
+    val secondary = banner?.secondary()
+    val sub = banner?.sub()
+
+    val primaryInstruction = primary?.text()?.takeIf { it.isNotBlank() }
+        ?: "Siga pela rota"
+    val primaryDir = InAppNavigationEngine.mapMapboxManeuverToDirection(
+        type = primary?.type(),
+        modifier = primary?.modifier(),
+        isFinalArrive = primary?.type()?.equals("arrive", ignoreCase = true) == true
+    )
+
+    val stepDistMeters = (progress.currentLegProgress?.currentStepProgress?.distanceRemaining ?: 0f)
+        .roundToInt()
+        .coerceAtLeast(0)
+    val totalRemainMeters = progress.distanceRemaining.coerceAtLeast(0f).toDouble()
+    val remainKm = ((totalRemainMeters / 100.0).roundToInt() / 10.0).coerceAtLeast(0.0)
+    val remainMinutes = (progress.durationRemaining / 60.0).roundToInt().coerceAtLeast(if (totalRemainMeters > 60.0) 1 else 0)
+    val hasArrived = primaryDir == com.letsdrive.app.data.location.ManeuverDirection.ARRIVE && stepDistMeters <= 45
+
+    val laneList: List<NavigationLaneGuidance> = sub?.components()
+        ?.filter { it.type() == BannerComponents.LANE }
+        ?.map { comp ->
+            InAppNavigationEngine.parseMapboxLaneComponent(
+                indications = comp.directions()?.toList().orEmpty(),
+                isActive = comp.active() ?: false,
+                activeDirection = comp.activeDirection()
+            )
+        }
+        .orEmpty()
+
+    val currentStep = NavigationStep(
+        instruction = primaryInstruction,
+        streetName = primaryInstruction,
+        maneuverLocation = LatLng(0.0, 0.0),
+        distanceMeters = stepDistMeters,
+        durationSeconds = (progress.currentLegProgress?.currentStepProgress?.durationRemaining ?: 0.0).roundToInt().coerceAtLeast(0),
+        direction = primaryDir
+    )
+
+    val nextStep = secondary?.text()?.takeIf { it.isNotBlank() }?.let { secText ->
+        NavigationStep(
+            instruction = secText,
+            streetName = secText,
+            maneuverLocation = LatLng(0.0, 0.0),
+            distanceMeters = 0,
+            durationSeconds = 0,
+            direction = InAppNavigationEngine.mapMapboxManeuverToDirection(
+                type = secondary.type(),
+                modifier = secondary.modifier(),
+                isFinalArrive = secondary.type()?.equals("arrive", ignoreCase = true) == true
+            )
+        )
+    }
+
+    return LiveNavigationGuidance(
+        currentStep = currentStep,
+        nextStep = nextStep,
+        distanceToManeuverMeters = stepDistMeters,
+        formattedDistanceToManeuver = if (hasArrived) "Chegou" else InAppNavigationEngine.formatDistancePtBr(stepDistMeters.toDouble()),
+        remainingDistanceKm = remainKm,
+        remainingEtaMinutes = remainMinutes,
+        activePolyline = emptyList(),
+        hasArrived = hasArrived,
+        isOffRouteForReroute = false,
+        lanes = laneList,
+        speedLimitKmh = speedLimitKmh,
+        currentSpeedKmh = speedKmh,
+        isMapboxSdkDriven = true
+    )
 }
 
 @Composable
@@ -756,11 +1221,68 @@ private fun createDotBitmap(
     return bmp
 }
 
+private fun createNativeSelfPuckBitmap(
+    density: Float,
+    avatarType: TransportAvatarType,
+    isSeparated: Boolean,
+    isDarkSurface: Boolean
+): Bitmap {
+    // Aponta para o Norte (cima) para o motor C++ do Mapbox girar conforme o rumo (PuckBearing.COURSE)
+    val px = (52f * density).toInt().coerceAtLeast(52)
+    val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val cx = px / 2f
+    val cy = px / 2f + 3f * density
+
+    val accentColor = if (isSeparated) AndroidColor.parseColor("#FF8A2B") else AndroidColor.parseColor("#10CEAB")
+
+    // Halo externo suave + seta direcional frontal
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        alpha = 60
+        style = Paint.Style.STROKE
+        strokeWidth = 3f * density
+    }
+    canvas.drawCircle(cx, cy, 18.5f * density, haloPaint)
+
+    val arrowPath = AndroidPath().apply {
+        moveTo(cx, cy - 26.5f * density)
+        lineTo(cx + 6.5f * density, cy - 17f * density)
+        lineTo(cx - 6.5f * density, cy - 17f * density)
+        close()
+    }
+    val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    canvas.drawPath(arrowPath, arrowStroke)
+    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(arrowPath, arrowPaint)
+
+    // Puck circular central com ícone do veículo/pessoa
+    val puckBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isDarkSurface) AndroidColor.parseColor("#14181F") else AndroidColor.WHITE
+    }
+    canvas.drawCircle(cx, cy, 15.5f * density, puckBg)
+    val puckBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.6f * density
+        color = accentColor
+    }
+    canvas.drawCircle(cx, cy, 15.5f * density, puckBorder)
+
+    drawTransportAvatarGlyph(canvas, cx, cy, density, avatarType, accentColor)
+    return bmp
+}
+
 private fun createHeadingArrowBitmap(
     density: Float,
     fillColor: Int
 ): Bitmap {
-    // Anel externo transparente com ponteiro triangular para não cobrir o ícone do centro (carro/moto/pessoa)
     val px = (52f * density).toInt().coerceAtLeast(52)
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
@@ -846,7 +1368,6 @@ private fun createVehiclePuckBitmap(
     val textY = topOffset + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(shortLabel, pillLeft + padX, textY, textPaint)
 
-    // Puck circular centralizado em y = 24dp (alinhado ao offset +12dp)
     val cx = totalW / 2f
     val cy = 24f * density
     val puckBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -863,6 +1384,18 @@ private fun createVehiclePuckBitmap(
     val glyphColor = if (isSelf) accentColor else {
         if (isDarkSurface) AndroidColor.parseColor("#F5F7FA") else AndroidColor.parseColor("#111827")
     }
+    drawTransportAvatarGlyph(canvas, cx, cy, density, avatarType, glyphColor)
+    return bmp
+}
+
+private fun drawTransportAvatarGlyph(
+    canvas: Canvas,
+    cx: Float,
+    cy: Float,
+    density: Float,
+    avatarType: TransportAvatarType,
+    glyphColor: Int
+) {
     val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = glyphColor
         style = Paint.Style.FILL
@@ -877,13 +1410,11 @@ private fun createVehiclePuckBitmap(
 
     when (avatarType) {
         TransportAvatarType.PERSON -> {
-            // Boneco de pessoa (cabeça + tronco arredondado)
             canvas.drawCircle(cx, cy - 4.2f * density, 3.1f * density, glyphPaint)
             val bodyRect = RectF(cx - 5.6f * density, cy + 0.3f * density, cx + 5.6f * density, cy + 8.5f * density)
             canvas.drawArc(bodyRect, 180f, 180f, true, glyphPaint)
         }
         TransportAvatarType.MOTORCYCLE -> {
-            // Moto: duas rodas + quadro/guidão inclinado
             canvas.drawCircle(cx - 5.4f * density, cy + 3.4f * density, 2.8f * density, glyphStroke)
             canvas.drawCircle(cx + 5.4f * density, cy + 3.4f * density, 2.8f * density, glyphStroke)
             canvas.drawLine(cx - 5.0f * density, cy + 2.8f * density, cx - 1.2f * density, cy - 1.8f * density, glyphStroke)
@@ -892,7 +1423,6 @@ private fun createVehiclePuckBitmap(
             canvas.drawLine(cx + 0.8f * density, cy - 4.5f * density, cx + 4.0f * density, cy - 4.5f * density, glyphStroke)
         }
         TransportAvatarType.CAR -> {
-            // Carro: carroceria + cabine limpa
             val cabin = RectF(cx - 4.8f * density, cy - 5.2f * density, cx + 4.8f * density, cy + 0.4f * density)
             canvas.drawRoundRect(cabin, 2.4f * density, 2.4f * density, glyphPaint)
             val body = RectF(cx - 7.0f * density, cy - 1.4f * density, cx + 7.0f * density, cy + 4.0f * density)
@@ -901,8 +1431,6 @@ private fun createVehiclePuckBitmap(
             canvas.drawCircle(cx + 4.2f * density, cy + 4.6f * density, 1.8f * density, glyphPaint)
         }
     }
-
-    return bmp
 }
 
 private fun createPinWithLabelBitmap(

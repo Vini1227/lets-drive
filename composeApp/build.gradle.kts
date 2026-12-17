@@ -94,6 +94,9 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.play.services.code.scanner)
             implementation(libs.mapbox.maps.android)
+            implementation(libs.mapbox.navigation.core)
+            implementation(libs.mapbox.navigation.ui.maps)
+            implementation(libs.mapbox.navigation.tripdata)
             implementation(libs.play.services.location)
         }
         iosMain.dependencies {
@@ -151,8 +154,8 @@ android {
         applicationId = "com.letsdrive.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 10
-        versionName = "1.4.1"
+        versionCode = 11
+        versionName = "1.5.0"
         if (!project.hasProperty("includeEmulatorAbis")) {
             ndk {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a")
@@ -161,7 +164,11 @@ android {
     }
     packaging {
         resources {
-            excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            excludes += setOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/LICENSE*",
+                "/META-INF/NOTICE*"
+            )
         }
         jniLibs {
             useLegacyPackaging = true

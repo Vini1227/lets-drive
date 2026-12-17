@@ -1,5 +1,6 @@
 package com.letsdrive.app
 
+import com.letsdrive.app.data.location.InAppNavigationEngine
 import com.letsdrive.app.data.location.LiveNavigationGuidance
 import com.letsdrive.app.data.location.ManeuverDirection
 import com.letsdrive.app.data.location.NavigationStep
@@ -182,5 +183,42 @@ class VoiceAvatarAndMeetingPointFixTest {
         assertEquals("Motorista Demo", formatCleanParticipantTitle("Motorista Demo", isSelf = false))
         assertEquals("Posto Shell", compactMapMeetingPointLabel("Posto Shell"))
         assertEquals("Reencontro", compactMapMeetingPointLabel("Parada em Avenida Duque de Caxias"))
+    }
+
+    @Test
+    fun mapboxNavigationMappersParseManeuversLanesAndDistances() {
+        assertEquals(
+            ManeuverDirection.TURN_RIGHT,
+            InAppNavigationEngine.mapMapboxManeuverToDirection("turn", "right")
+        )
+        assertEquals(
+            ManeuverDirection.ROUNDABOUT,
+            InAppNavigationEngine.mapMapboxManeuverToDirection("roundabout", "right")
+        )
+        assertEquals(
+            ManeuverDirection.ARRIVE,
+            InAppNavigationEngine.mapMapboxManeuverToDirection("arrive", "straight")
+        )
+
+        val recommendedRightLane = InAppNavigationEngine.parseMapboxLaneComponent(
+            indications = listOf("straight", "right"),
+            isActive = true,
+            activeDirection = "right"
+        )
+        assertTrue(recommendedRightLane.isRecommended)
+        assertEquals(ManeuverDirection.TURN_RIGHT, recommendedRightLane.activeDirection)
+        assertEquals(listOf(ManeuverDirection.STRAIGHT, ManeuverDirection.TURN_RIGHT), recommendedRightLane.directions)
+
+        val inactiveLeftLane = InAppNavigationEngine.parseMapboxLaneComponent(
+            indications = listOf("left"),
+            isActive = false,
+            activeDirection = null
+        )
+        assertFalse(inactiveLeftLane.isRecommended)
+        assertEquals(ManeuverDirection.TURN_LEFT, inactiveLeftLane.activeDirection)
+
+        assertEquals("Agora", InAppNavigationEngine.formatDistancePtBr(15.0))
+        assertEquals("220 m", InAppNavigationEngine.formatDistancePtBr(218.0))
+        assertEquals("1,4 km", InAppNavigationEngine.formatDistancePtBr(1420.0))
     }
 }

@@ -197,6 +197,7 @@ fun App() {
                         liveGuidance = uiState.liveGuidance,
                         isVoiceGuidanceEnabled = uiState.isVoiceGuidanceEnabled,
                         onToggleVoiceGuidance = { stateHolder.toggleVoiceGuidance(it) },
+                        onSdkGuidanceUpdated = { stateHolder.onNativeSdkGuidanceUpdated(it) },
                         onStartNavigation = { coords, label ->
                             stateHolder.startInAppNavigation(coords, label)
                         },

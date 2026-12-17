@@ -2917,9 +2917,20 @@ class TripStateHolder(
         }
     }
 
+    fun onNativeSdkGuidanceUpdated(guidance: LiveNavigationGuidance) {
+        _uiState.update { current ->
+            if (!current.isInAppNavigationActive) current
+            else current.copy(
+                isRecalculatingNavigation = false,
+                liveGuidance = guidance
+            )
+        }
+    }
+
     private fun refreshLiveNavigationIfActive(userLocation: LatLng, speedKmh: Int) {
         val state = _uiState.value
         if (!state.isInAppNavigationActive) return
+        if (state.liveGuidance?.isMapboxSdkDriven == true) return
         val targetCoords = state.navigationTargetCoordinates ?: return
         val targetLabel = state.navigationTargetLabel.ifBlank { "Destino" }
         val geom = activeNavGeometry.ifEmpty { state.currentTrip.routeGeometry }
@@ -2955,6 +2966,7 @@ class TripStateHolder(
     private fun recalculateInAppNavigationRoute(force: Boolean) {
         val state = _uiState.value
         if (!state.isInAppNavigationActive && !force) return
+        if (state.liveGuidance?.isMapboxSdkDriven == true && !force) return
         val targetCoords = state.navigationTargetCoordinates ?: return
         val targetLabel = state.navigationTargetLabel.ifBlank { "Destino" }
         val startLoc = currentEffectiveUserLocation(state)
@@ -3001,7 +3013,7 @@ class TripStateHolder(
                 steps = resolvedSteps
             )
             _uiState.update {
-                if (!it.isInAppNavigationActive) it
+                if (!it.isInAppNavigationActive || it.liveGuidance?.isMapboxSdkDriven == true) it
                 else it.copy(
                     isRecalculatingNavigation = false,
                     liveGuidance = updatedGuidance

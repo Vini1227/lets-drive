@@ -33,6 +33,12 @@ data class NavigationStep(
     val direction: ManeuverDirection
 )
 
+data class NavigationLaneGuidance(
+    val directions: List<ManeuverDirection>,
+    val isRecommended: Boolean,
+    val activeDirection: ManeuverDirection? = null
+)
+
 data class LiveNavigationGuidance(
     val currentStep: NavigationStep,
     val nextStep: NavigationStep?,
@@ -42,7 +48,11 @@ data class LiveNavigationGuidance(
     val remainingEtaMinutes: Int,
     val activePolyline: List<LatLng>,
     val hasArrived: Boolean,
-    val isOffRouteForReroute: Boolean
+    val isOffRouteForReroute: Boolean,
+    val lanes: List<NavigationLaneGuidance> = emptyList(),
+    val speedLimitKmh: Int? = null,
+    val currentSpeedKmh: Int? = null,
+    val isMapboxSdkDriven: Boolean = false
 )
 
 /**
@@ -276,12 +286,56 @@ object InAppNavigationEngine {
         return steps.lastIndex
     }
 
+    fun formatDistancePtBr(meters: Double): String =
+        formatManeuverDistance(meters.roundToInt())
+
+    fun mapMapboxManeuverToDirection(
+        type: String?,
+        modifier: String?,
+        isFinalArrive: Boolean = false
+    ): ManeuverDirection = mapManeuverDirection(
+        type = type.orEmpty().lowercase(),
+        modifier = modifier.orEmpty().lowercase(),
+        isFinalArrive = isFinalArrive
+    )
+
+    fun parseMapboxLaneComponent(
+        indications: List<String>,
+        isActive: Boolean,
+        activeDirection: String? = null
+    ): NavigationLaneGuidance {
+        val mapped = indications
+            .map { mapLaneIndicationToDirection(it) }
+            .distinct()
+            .ifEmpty { listOf(ManeuverDirection.STRAIGHT) }
+        val activeDir = activeDirection?.let { mapLaneIndicationToDirection(it) }
+            ?: mapped.firstOrNull()
+        return NavigationLaneGuidance(
+            directions = mapped,
+            isRecommended = isActive,
+            activeDirection = activeDir
+        )
+    }
+
+    private fun mapLaneIndicationToDirection(indication: String): ManeuverDirection {
+        return when (indication.trim().lowercase()) {
+            "uturn" -> ManeuverDirection.UTURN
+            "sharp right" -> ManeuverDirection.SHARP_RIGHT
+            "right" -> ManeuverDirection.TURN_RIGHT
+            "slight right" -> ManeuverDirection.SLIGHT_RIGHT
+            "sharp left" -> ManeuverDirection.SHARP_LEFT
+            "left" -> ManeuverDirection.TURN_LEFT
+            "slight left" -> ManeuverDirection.SLIGHT_LEFT
+            else -> ManeuverDirection.STRAIGHT
+        }
+    }
+
     private fun mapManeuverDirection(
         type: String,
         modifier: String,
         isFinalArrive: Boolean
     ): ManeuverDirection {
-        if (isFinalArrive) return ManeuverDirection.ARRIVE
+        if (isFinalArrive || type == "arrive") return ManeuverDirection.ARRIVE
         return when (type) {
             "depart" -> ManeuverDirection.DEPART
             "roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary" -> ManeuverDirection.ROUNDABOUT

@@ -2,6 +2,7 @@ package com.letsdrive.app.ui.components
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import com.letsdrive.app.data.location.LiveNavigationGuidance
 import com.letsdrive.app.data.location.SmoothedParticipantPose
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
@@ -33,6 +34,8 @@ actual fun NativeVectorMapView(
     interactiveGestures: Boolean,
     showMapControls: Boolean,
     isDarkTheme: Boolean,
+    isVoiceGuidanceEnabled: Boolean,
+    onSdkGuidanceUpdated: ((LiveNavigationGuidance) -> Unit)?,
     onSelectParticipant: (String) -> Unit,
     modifier: Modifier
 ) = Unit

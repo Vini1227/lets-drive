@@ -95,6 +95,7 @@ fun SharedMapScreen(
     liveGuidance: LiveNavigationGuidance? = null,
     isVoiceGuidanceEnabled: Boolean = true,
     onToggleVoiceGuidance: (Boolean) -> Unit = {},
+    onSdkGuidanceUpdated: ((LiveNavigationGuidance) -> Unit)? = null,
     onStartNavigation: (LatLng?, String?) -> Unit = { _, _ -> },
     onStopNavigation: () -> Unit = {},
     onSendQuickStatus: (ConvoyQuickStatus) -> Unit = {},
@@ -167,6 +168,8 @@ fun SharedMapScreen(
             navigationPolyline = liveGuidance?.activePolyline ?: emptyList(),
             nextManeuverPoint = liveGuidance?.currentStep?.maneuverLocation,
             showMapControls = !isSheetExpanded && !isPickingMeetingPointOnMap,
+            isVoiceGuidanceEnabled = isVoiceGuidanceEnabled,
+            onSdkGuidanceUpdated = onSdkGuidanceUpdated,
             onSelectParticipant = { id ->
                 onFocusParticipant(id)
                 isSheetExpanded = true
@@ -1204,6 +1207,52 @@ private fun InAppTurnByTurnBanner(
                             tint = if (isVoiceEnabled) colors.accent else Color(0xFF94A3B8),
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            }
+
+            val lanes = guidance.lanes
+            if (lanes.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(bannerSurface)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    lanes.forEachIndexed { idx, lane ->
+                        if (idx > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(22.dp)
+                                    .background(Color.White.copy(alpha = 0.14f))
+                            )
+                        }
+                        val laneDir = lane.activeDirection
+                            ?: lane.directions.firstOrNull()
+                            ?: ManeuverDirection.STRAIGHT
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 6.dp)
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (lane.isRecommended) colors.accent.copy(alpha = 0.22f)
+                                    else Color.Transparent
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = maneuverIconFor(laneDir),
+                                contentDescription = null,
+                                tint = if (lane.isRecommended) colors.accent else Color.White.copy(alpha = 0.28f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
