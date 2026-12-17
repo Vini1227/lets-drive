@@ -12,6 +12,7 @@ import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.RouteSeparationAlert
 import com.letsdrive.app.model.SeparationReason
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Planejador multi-opção de Pontos de Reencontro baseado em POIs seguros reais (Overpass API),
@@ -145,7 +146,9 @@ class MeetingPointPlanner(
         if (confirmedMeetingPointCoords != null) {
             candidateTargets += CandidateTarget(
                 id = confirmedMeetingPointId ?: "mp1",
-                name = confirmedMeetingPointName?.takeIf { it.isNotBlank() } ?: "Ponto de Convergência Confirmado",
+                name = confirmedMeetingPointName?.takeIf { it.isNotBlank() }
+                    ?.let { RouteSearchService.sanitizeMeetingPointTitle(it) }
+                    ?: "Ponto de Reencontro",
                 categoryLabel = "Confirmado p/ Grupo",
                 addressHint = confirmedMeetingPointAddress.orEmpty(),
                 coordinates = confirmedMeetingPointCoords,
@@ -201,6 +204,7 @@ class MeetingPointPlanner(
         }
         val desiredMinimumCount = if (remainingKm < 1.5) 1 else 2
 
+        val leaderOriginRef = effectiveSources.firstOrNull() ?: destinationCoords
         if (candidateTargets.size < desiredMinimumCount || candidateTargets.isEmpty()) {
             for ((idx, anchor) in anchorCandidates.withIndex()) {
                 if (candidateTargets.size >= 3) break
@@ -209,16 +213,17 @@ class MeetingPointPlanner(
                     GeoSpatialCalculator.exactDistanceMeters(it.coordinates, snapped.coordinates) < 600.0
                 }
                 if (!tooClose || candidateTargets.isEmpty()) {
-                    val suffix = if (candidateTargets.isEmpty()) "" else " (${idx + 1})"
-                    val title = snapped.roadName?.let { "Reencontro: $it" }
-                        ?: "Ponto de Convergência da Rota$suffix"
+                    val aheadKm = ((GeoSpatialCalculator.distanceKm(leaderOriginRef, snapped.coordinates) * 10.0)
+                        .roundToInt() / 10.0).coerceAtLeast(0.2)
+                    val title = snapped.roadName?.takeIf { it.isNotBlank() }?.let { "Parada em $it" }
+                        ?: "Parada sugerida (a $aheadKm km)"
                     candidateTargets += CandidateTarget(
                         id = if (candidateTargets.isEmpty()) "mp1" else "mp-route-${idx + 1}",
                         name = title,
                         categoryLabel = "Ponto na Rota",
                         addressHint = snapped.roadName.orEmpty(),
                         coordinates = snapped.coordinates,
-                        reason = "Posicionamento sobre a polilinha viária com ETAs OSRM"
+                        reason = "Local seguro à frente na rota do grupo"
                     )
                 }
             }
@@ -226,10 +231,31 @@ class MeetingPointPlanner(
 
         val originAnchor = effectiveSources.firstOrNull() ?: destinationCoords
         val primaryAlert = separationAlerts.firstOrNull()
+        val usedTitles = mutableSetOf<String>()
 
         return candidateTargets.take(3).map { target ->
-            val resolvedAddress = target.addressHint.takeIf { it.isNotBlank() }
+            val rawAddress = target.addressHint.takeIf { it.isNotBlank() }
                 ?: routeSearchService.reverseGeocode(target.coordinates)
+            val resolvedAddress = RouteSearchService.sanitizeUserFacingAddress(
+                raw = rawAddress,
+                fallback = "Ao longo da rota rumo a $destinationName"
+            )
+            val baseName = if (
+                target.name.startsWith("Parada sugerida") &&
+                !resolvedAddress.startsWith("Ao longo da rota") &&
+                !RouteSearchService.isCurrentLocationPlaceholder(resolvedAddress)
+            ) {
+                "Parada em ${resolvedAddress.substringBefore(",").trim()}"
+            } else {
+                RouteSearchService.sanitizeMeetingPointTitle(target.name)
+            }
+            val finalName = if (usedTitles.add(baseName)) {
+                baseName
+            } else {
+                val distLabel = ((GeoSpatialCalculator.distanceKm(originAnchor, target.coordinates) * 10.0)
+                    .roundToInt() / 10.0).coerceAtLeast(0.2)
+                "$baseName (a $distLabel km)".also { usedTitles.add(it) }
+            }
 
             val tableMetrics = routeSearchService.calculateTableEtasToTarget(
                 sources = movingSources,
@@ -241,7 +267,7 @@ class MeetingPointPlanner(
                 if (p.role == ParticipantRole.STATIONARY_HOST) {
                     ParticipantMeetingEta(
                         participantId = p.id,
-                        participantName = "${p.displayName} (No destino)",
+                        participantName = "${p.displayName} • No destino",
                         distanceKm = 0.0,
                         etaMinutes = 0
                     )
@@ -252,9 +278,10 @@ class MeetingPointPlanner(
                         ?: GeoSpatialCalculator.distanceKm(p.location, target.coordinates)
                     val etaToMp = metric?.durationMinutes
                         ?: GeoSpatialCalculator.estimateEtaMinutes(distToMp, p.speedKmh)
+                    val shortVehicle = p.vehicleLabel.substringBefore("•").trim()
                     ParticipantMeetingEta(
                         participantId = p.id,
-                        participantName = "${p.displayName} (${p.vehicleLabel.substringBefore("•").trim()})",
+                        participantName = if (shortVehicle.isNotBlank()) "${p.displayName} • $shortVehicle" else p.displayName,
                         distanceKm = distToMp,
                         etaMinutes = etaToMp
                     )
@@ -266,33 +293,37 @@ class MeetingPointPlanner(
                 val minEta = movingEtas.minOf { it.etaMinutes }
                 val maxEta = movingEtas.maxOf { it.etaMinutes }
                 val diff = maxEta - minEta
-                if (diff > 0) " Diferença de chegada estimada: ~$diff min entre o 1º e o último veículo." else ""
+                if (diff > 0) " Chegada próxima para todos (~$diff min de diferença)." else ""
             } else {
                 ""
             }
 
+            val extraCount = (separationAlerts.size - 1).coerceAtLeast(0)
+            val subjectText = when (extraCount) {
+                0 -> primaryAlert?.separatedParticipantName.orEmpty()
+                1 -> "${primaryAlert?.separatedParticipantName.orEmpty()} e mais 1 participante"
+                else -> "${primaryAlert?.separatedParticipantName.orEmpty()} e mais $extraCount participantes"
+            }
+
             val advisoryNote = when {
                 primaryAlert != null && primaryAlert.reasonType == SeparationReason.OFF_PLANNED_ROUTE -> {
-                    val extraCount = separationAlerts.size - 1
-                    val othersSuffix = if (extraCount > 0) " (+$extraCount veículo(s))" else ""
-                    "${primaryAlert.separatedParticipantName}$othersSuffix saiu da rota planejada (${primaryAlert.offRouteMeters} m fora da via). " +
-                        "Local escolhido à frente para reagrupar sem ninguém precisar retornar.$spreadNote"
+                    val verb = if (extraCount > 0) "saíram" else "saiu"
+                    "$subjectText $verb do trajeto (${SeparationDetector.formatDistanceBadge(primaryAlert.offRouteMeters)} fora da rota). " +
+                        "Sugerimos esta parada à frente para o grupo se reunir sem precisar voltar.$spreadNote"
                 }
                 primaryAlert != null -> {
-                    val extraCount = separationAlerts.size - 1
-                    val othersSuffix = if (extraCount > 0) " (+$extraCount veículo(s))" else ""
-                    "${primaryAlert.separatedParticipantName}$othersSuffix ultrapassou o limite de $maxDistanceKm km " +
-                        "(a ${primaryAlert.currentDistanceKm} km via PostGIS ST_Distance). " +
-                        "Ponto calculado à frente na rota para ninguém voltar.$spreadNote"
+                    val verb = if (extraCount > 0) "estão" else "está"
+                    "$subjectText $verb a ${primaryAlert.currentDistanceKm} km do grupo (limite de $maxDistanceKm km). " +
+                        "Sugerimos esta parada à frente na rota para ninguém precisar voltar.$spreadNote"
                 }
                 else -> {
-                    "Ponto de reencontro preventivo alinhado na rota rumo a $destinationName.$spreadNote"
+                    "Parada sugerida ao longo da rota rumo a $destinationName.$spreadNote"
                 }
             }
 
             MeetingPointSuggestion(
                 id = target.id,
-                name = target.name,
+                name = finalName,
                 description = "${target.categoryLabel} na rota antes de $destinationName",
                 address = resolvedAddress,
                 coordinates = target.coordinates,

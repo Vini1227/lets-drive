@@ -111,13 +111,52 @@ class RouteSearchService {
         internal val tileHttpClient: HttpClient
             get() = sharedTileHttpClient
 
+        private val RAW_COORDS_REGEX = Regex("""\(?-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\)?""")
+        private val GPS_PREFIX_REGEX = Regex("""(?i)localiza[cç][aã]o\s+gps\b""")
+
         fun isCurrentLocationPlaceholder(text: String): Boolean {
             val norm = text.trim().lowercase()
             return norm.isEmpty() ||
                 norm == "minha localização atual" ||
                 norm == "minha localizacao atual" ||
+                norm == "minha localização" ||
+                norm == "minha localizacao" ||
+                norm == "localização atual" ||
+                norm == "localizacao atual" ||
+                norm == "local no mapa" ||
                 norm.startsWith("localização gps") ||
                 norm.startsWith("localizacao gps")
+        }
+
+        fun sanitizeUserFacingAddress(
+            raw: String,
+            fallback: String = "Trecho da rota"
+        ): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return fallback
+            val stripped = trimmed
+                .replace(GPS_PREFIX_REGEX, "")
+                .replace(RAW_COORDS_REGEX, "")
+                .replace(Regex("""\s*[•|-]\s*$"""), "")
+                .replace(Regex("""^\s*[•|-]\s*"""), "")
+                .replace(Regex("""\(\s*\)"""), "")
+                .replace(Regex("""\s{2,}"""), " ")
+                .trim(' ', ',', '-', '•')
+            return stripped.ifBlank { fallback }
+        }
+
+        fun sanitizeMeetingPointTitle(
+            raw: String,
+            fallback: String = "Ponto de Reencontro"
+        ): String {
+            val cleaned = raw.trim()
+                .replace("Ponto de Convergência Confirmado", "Ponto de Reencontro", ignoreCase = true)
+                .replace("Ponto de Convergência da Rota", "Parada sugerida na rota", ignoreCase = true)
+                .replace("Ponto de Convergência", "Ponto de Reencontro", ignoreCase = true)
+                .replace(RAW_COORDS_REGEX, "")
+                .replace(Regex("""\s{2,}"""), " ")
+                .trim(' ', '-', '•')
+            return cleaned.ifBlank { fallback }
         }
     }
 
@@ -469,17 +508,18 @@ class RouteSearchService {
 
         val finalAddress = resolved ?: run {
             val nearestPreset = presetPlaces.minByOrNull { GeoSpatialCalculator.distanceKm(coords, it.coordinates) }
-            if (nearestPreset != null && GeoSpatialCalculator.distanceKm(coords, nearestPreset.coordinates) <= 2.5) {
-                nearestPreset.title
-            } else {
-                val latShort = (coords.latitude * 1000.0).roundToInt() / 1000.0
-                val lonShort = (coords.longitude * 1000.0).roundToInt() / 1000.0
-                "Localização GPS ($latShort, $lonShort)"
+            val nearestDist = nearestPreset?.let { GeoSpatialCalculator.distanceKm(coords, it.coordinates) } ?: Double.MAX_VALUE
+            when {
+                nearestPreset != null && nearestDist <= 2.5 -> nearestPreset.title
+                nearestPreset != null && nearestDist <= 6.0 -> "Próximo a ${nearestPreset.title}"
+                else -> "Minha localização atual"
             }
         }
 
         reverseCache[cacheKey] = finalAddress
-        cachePlace(finalAddress, coords)
+        if (finalAddress != "Minha localização atual") {
+            cachePlace(finalAddress, coords)
+        }
         return finalAddress
     }
 

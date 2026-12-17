@@ -13,8 +13,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.TwoWheeler
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -26,6 +29,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.letsdrive.app.model.TransportAvatarType
 import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.model.VehicleSelection
 import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
@@ -53,7 +57,10 @@ fun VehicleSelectorField(
 
     fun applySelection(next: VehicleSelection) {
         selection = next
-        val hasContent = next.isCustom || next.brand.isNotBlank() || next.model.isNotBlank()
+        val hasContent = next.avatarType == TransportAvatarType.PERSON ||
+            next.isCustom ||
+            next.brand.isNotBlank() ||
+            next.model.isNotBlank()
         val formatted = if (hasContent) {
             VehicleCatalog.format(next, fallback = "")
         } else {
@@ -63,13 +70,124 @@ fun VehicleSelectorField(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (!selection.isCustom) {
+        // Seletor segmentado: Carro | Moto | Pessoa (define catálogo e ícone no mapa)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.surfaceElevated)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            TransportAvatarType.entries.forEach { type ->
+                val selected = selection.avatarType == type
+                val typeIcon = when (type) {
+                    TransportAvatarType.CAR -> Icons.Default.DirectionsCar
+                    TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
+                    TransportAvatarType.PERSON -> Icons.Default.Person
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) colors.accentSoft else Color.Transparent)
+                        .clickable {
+                            if (selection.avatarType != type) {
+                                when (type) {
+                                    TransportAvatarType.PERSON -> applySelection(
+                                        VehicleSelection(
+                                            avatarType = TransportAvatarType.PERSON,
+                                            isCustom = true,
+                                            customText = VehicleCatalog.personModePresets.first()
+                                        )
+                                    )
+                                    TransportAvatarType.CAR,
+                                    TransportAvatarType.MOTORCYCLE -> applySelection(
+                                        VehicleSelection(
+                                            avatarType = type,
+                                            color = selection.color
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        .padding(vertical = if (compact) 7.dp else 9.dp)
+                ) {
+                    Icon(
+                        imageVector = typeIcon,
+                        contentDescription = type.label,
+                        tint = if (selected) colors.highlightText else colors.textSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = type.label,
+                        color = if (selected) colors.highlightText else colors.textSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(if (compact) 8.dp else 10.dp))
+
+        if (selection.avatarType == TransportAvatarType.PERSON) {
+            Text(
+                text = "Como vai aparecer no mapa (ícone de pessoa)",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VehicleCatalog.personModePresets.forEach { preset ->
+                    val selected = selection.customText.equals(preset, ignoreCase = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) colors.accentSoft else colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.accent else colors.borderSubtle,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .clickable {
+                                applySelection(
+                                    selection.copy(
+                                        avatarType = TransportAvatarType.PERSON,
+                                        isCustom = true,
+                                        customText = preset
+                                    )
+                                )
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = preset,
+                            color = if (selected) colors.highlightText else colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
+                }
+            }
+        } else if (!selection.isCustom) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 SelectorDropdownBox(
-                    label = "Marca",
+                    label = if (selection.avatarType == TransportAvatarType.MOTORCYCLE) "Marca (Moto)" else "Marca",
                     value = selection.brand.ifBlank { "Selecionar" },
                     isPlaceholder = selection.brand.isBlank(),
                     compact = compact,
@@ -105,7 +223,7 @@ fun VehicleSelectorField(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Outro veículo",
+                        text = if (selection.avatarType == TransportAvatarType.MOTORCYCLE) "Outra moto" else "Outro veículo",
                         color = colors.textSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
@@ -118,7 +236,12 @@ fun VehicleSelectorField(
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
                             .clickable {
-                                applySelection(VehicleSelection(color = selection.color))
+                                applySelection(
+                                    VehicleSelection(
+                                        avatarType = selection.avatarType,
+                                        color = selection.color
+                                    )
+                                )
                                 activeModal = PickerModalStep.BRAND
                             }
                             .padding(horizontal = 6.dp, vertical = 2.dp)
@@ -132,7 +255,11 @@ fun VehicleSelectorField(
                     },
                     placeholder = {
                         Text(
-                            text = "Ex: Yamaha Fazer 250 / BMW 320i",
+                            text = if (selection.avatarType == TransportAvatarType.MOTORCYCLE) {
+                                "Ex: Honda CB Twister / Yamaha"
+                            } else {
+                                "Ex: BMW 320i / Audi A3"
+                            },
                             fontSize = 12.sp
                         )
                     },
@@ -144,54 +271,56 @@ fun VehicleSelectorField(
             }
         }
 
-        Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
+        if (selection.avatarType != TransportAvatarType.PERSON) {
+            Spacer(Modifier.height(if (compact) 8.dp else 12.dp))
 
-        Text(
-            text = "Cor (opcional)",
-            color = colors.textSecondary,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium
-        )
-        Spacer(Modifier.height(6.dp))
+            Text(
+                text = "Cor (opcional)",
+                color = colors.textSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Spacer(Modifier.height(6.dp))
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            VehicleCatalog.colors.forEach { option ->
-                val selected = selection.color.equals(option.name, ignoreCase = true)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(if (selected) colors.accentSoft else colors.surfaceElevated)
-                        .border(
-                            width = 1.dp,
-                            color = if (selected) colors.accent else colors.borderSubtle,
-                            shape = RoundedCornerShape(20.dp)
-                        )
-                        .clickable {
-                            val nextColor = if (selected) null else option.name
-                            applySelection(selection.copy(color = nextColor))
-                        }
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                ) {
-                    Box(
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                VehicleCatalog.colors.forEach { option ->
+                    val selected = selection.color.equals(option.name, ignoreCase = true)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .size(11.dp)
-                            .clip(CircleShape)
-                            .background(Color(option.hex))
-                            .border(0.8.dp, colors.borderStrong, CircleShape)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = option.name,
-                        color = if (selected) colors.highlightText else colors.textPrimary,
-                        fontSize = 11.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    )
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(if (selected) colors.accentSoft else colors.surfaceElevated)
+                            .border(
+                                width = 1.dp,
+                                color = if (selected) colors.accent else colors.borderSubtle,
+                                shape = RoundedCornerShape(20.dp)
+                            )
+                            .clickable {
+                                val nextColor = if (selected) null else option.name
+                                applySelection(selection.copy(color = nextColor))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(11.dp)
+                                .clip(CircleShape)
+                                .background(Color(option.hex))
+                                .border(0.8.dp, colors.borderStrong, CircleShape)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = option.name,
+                            color = if (selected) colors.highlightText else colors.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    }
                 }
             }
         }
@@ -199,12 +328,13 @@ fun VehicleSelectorField(
 
     activeModal?.let { step ->
         VehicleCatalogPickerDialog(
+            avatarType = selection.avatarType,
             step = step,
             currentBrand = selection.brand,
             currentModel = selection.model,
             onDismiss = { activeModal = null },
             onSelectBrandOnly = { brand ->
-                val models = VehicleCatalog.modelsForBrand(brand)
+                val models = VehicleCatalog.modelsForBrand(brand, selection.avatarType)
                 applySelection(
                     selection.copy(
                         brand = brand,
@@ -239,6 +369,7 @@ fun VehicleSelectorField(
             onSelectCustom = {
                 applySelection(
                     VehicleSelection(
+                        avatarType = selection.avatarType,
                         isCustom = true,
                         customText = if (selection.isCustom) selection.customText else "",
                         color = selection.color
@@ -301,6 +432,7 @@ private fun SelectorDropdownBox(
 
 @Composable
 private fun VehicleCatalogPickerDialog(
+    avatarType: TransportAvatarType,
     step: PickerModalStep,
     currentBrand: String,
     currentModel: String,
@@ -311,8 +443,9 @@ private fun VehicleCatalogPickerDialog(
     onSelectCustom: () -> Unit
 ) {
     val colors = LetsDriveThemeTokens.colors
-    var searchQuery by remember(step, currentBrand) { mutableStateOf("") }
+    var searchQuery by remember(avatarType, step, currentBrand) { mutableStateOf("") }
     val normalizedQuery = searchQuery.trim()
+    val catalogBrands = remember(avatarType) { VehicleCatalog.brandsForType(avatarType) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -331,7 +464,7 @@ private fun VehicleCatalogPickerDialog(
                 ) {
                     Text(
                         text = if (step == PickerModalStep.BRAND) {
-                            "Escolher marca ou modelo"
+                            if (avatarType == TransportAvatarType.MOTORCYCLE) "Escolher moto" else "Escolher marca ou modelo"
                         } else {
                             "Modelos • $currentBrand"
                         },
@@ -356,10 +489,10 @@ private fun VehicleCatalogPickerDialog(
                     onValueChange = { searchQuery = it },
                     placeholder = {
                         Text(
-                            text = if (step == PickerModalStep.BRAND) {
-                                "Ex: Chevrolet, Corsa, HB20..."
-                            } else {
-                                "Filtrar modelo de $currentBrand..."
+                            text = when {
+                                step != PickerModalStep.BRAND -> "Filtrar modelo de $currentBrand..."
+                                avatarType == TransportAvatarType.MOTORCYCLE -> "Ex: Honda, CG 160, Yamaha, Fazer..."
+                                else -> "Ex: Chevrolet, Corsa, HB20..."
                             },
                             fontSize = 12.sp
                         )
@@ -381,22 +514,22 @@ private fun VehicleCatalogPickerDialog(
                 Spacer(Modifier.height(10.dp))
 
                 if (step == PickerModalStep.BRAND) {
-                    val directModelMatches = remember(normalizedQuery) {
+                    val directModelMatches = remember(normalizedQuery, catalogBrands) {
                         if (normalizedQuery.length < 2) {
                             emptyList()
                         } else {
-                            VehicleCatalog.brands.flatMap { brand ->
+                            catalogBrands.flatMap { brand ->
                                 brand.models
                                     .filter { it.contains(normalizedQuery, ignoreCase = true) }
                                     .map { model -> brand.name to model }
                             }.take(8)
                         }
                     }
-                    val filteredBrands = remember(normalizedQuery) {
+                    val filteredBrands = remember(normalizedQuery, catalogBrands) {
                         if (normalizedQuery.isBlank()) {
-                            VehicleCatalog.brands
+                            catalogBrands
                         } else {
-                            VehicleCatalog.brands.filter { brand ->
+                            catalogBrands.filter { brand ->
                                 brand.name.contains(normalizedQuery, ignoreCase = true) ||
                                     brand.models.any { it.contains(normalizedQuery, ignoreCase = true) }
                             }
@@ -449,15 +582,19 @@ private fun VehicleCatalogPickerDialog(
                             )
                             PickerOptionRow(
                                 title = "${VehicleCatalog.CUSTOM_OPTION} (digitar manualmente)",
-                                subtitle = "Moto, modelo importado ou outro veículo",
+                                subtitle = if (avatarType == TransportAvatarType.MOTORCYCLE) {
+                                    "Outro modelo de moto ou scooter"
+                                } else {
+                                    "Outro modelo de carro"
+                                },
                                 selected = false,
                                 onClick = onSelectCustom
                             )
                         }
                     }
                 } else {
-                    val models = remember(currentBrand, normalizedQuery) {
-                        val all = VehicleCatalog.modelsForBrand(currentBrand)
+                    val models = remember(avatarType, currentBrand, normalizedQuery) {
+                        val all = VehicleCatalog.modelsForBrand(currentBrand, avatarType)
                         if (normalizedQuery.isBlank()) all else all.filter { it.contains(normalizedQuery, ignoreCase = true) }
                     }
                     LazyColumn(

@@ -1,6 +1,7 @@
 package com.letsdrive.app.domain
 
 import com.letsdrive.app.data.location.GeoSpatialCalculator
+import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.model.ConvoyQuickStatus
 import com.letsdrive.app.model.ConvoySignalEvent
 import com.letsdrive.app.model.LatLng
@@ -202,8 +203,8 @@ object SeparationDetector {
         )
         return Participant(
             id = "sim-test",
-            displayName = "Veículo Teste",
-            vehicleLabel = "Simulação de Desvio • Em movimento",
+            displayName = "Motorista Demo",
+            vehicleLabel = "Volkswagen Gol • Prata",
             role = ParticipantRole.MOVING_VEHICLE,
             colorHex = if (isSimAlert) 0xFFFF7E10 else 0xFF38F0FC,
             isCurrentUser = false,
@@ -545,11 +546,11 @@ object SeparationDetector {
                     SeparationReason.DISTANCE_THRESHOLD
                 }
                 val detectedReason = if (isOnlyOffRoute) {
-                    "Saiu ${formatDistanceBadge(sep.offRouteDistanceMeters)} da rota planejada (OSRM)"
+                    "Saiu ${formatDistanceBadge(sep.offRouteDistanceMeters)} da rota"
                 } else if (sep.isOffRoute) {
-                    "Fora da rota (${formatDistanceBadge(sep.offRouteDistanceMeters)}) e afastado ${sep.distanceFromLeaderKm} km (> $maxDistKm km)"
+                    "Fora da rota (${formatDistanceBadge(sep.offRouteDistanceMeters)}) e a ${sep.distanceFromLeaderKm} km do grupo"
                 } else {
-                    "Distância geodésica (${sep.distanceFromLeaderKm} km) ultrapassou o limite de $maxDistKm km (PostGIS ST_DWithin)"
+                    "Está a ${sep.distanceFromLeaderKm} km do grupo (limite de $maxDistKm km)"
                 }
                 mergedAlertsByParticipant[sep.id] = RouteSeparationAlert(
                     separatedParticipantId = sep.id,
@@ -569,7 +570,7 @@ object SeparationDetector {
                 separatedParticipantName = currentUserParticipant.displayName,
                 currentDistanceKm = 0.0,
                 configuredThresholdKm = maxDistKm,
-                detectedReason = "Você saiu ${formatDistanceBadge(userOffMeters)} da rota planejada (OSRM)",
+                detectedReason = "Você saiu ${formatDistanceBadge(userOffMeters)} da rota",
                 timestampLabel = "Tempo real",
                 reasonType = SeparationReason.OFF_PLANNED_ROUTE,
                 offRouteMeters = userOffMeters
@@ -586,18 +587,24 @@ object SeparationDetector {
             confirmedMeetingPointCoords != null ||
             forceSuggestMeetingPoints
 
+        val sanitizedConfirmedName = confirmedMeetingPointName?.takeIf { it.isNotBlank() }
+            ?.let { RouteSearchService.sanitizeMeetingPointTitle(it) }
+        val sanitizedConfirmedAddress = confirmedMeetingPointAddress?.takeIf { it.isNotBlank() }
+            ?.let { RouteSearchService.sanitizeUserFacingAddress(it, fallback = "Na via rumo ao destino") }
+
         val meetingPoints = if (hasMeetingPointContext) {
             if (enrichedMeetingPoints.isNotEmpty()) {
                 val syncedList = enrichedMeetingPoints.map { mp ->
                     val isMatchedConfirmed = confirmedMeetingPointId != null && (
                         mp.id == confirmedMeetingPointId ||
-                            (confirmedMeetingPointName != null && mp.name.equals(confirmedMeetingPointName, ignoreCase = true))
+                            (confirmedMeetingPointName != null && mp.name.equals(confirmedMeetingPointName, ignoreCase = true)) ||
+                            (sanitizedConfirmedName != null && mp.name.equals(sanitizedConfirmedName, ignoreCase = true))
                         )
                     if (isMatchedConfirmed) {
                         mp.copy(
                             id = confirmedMeetingPointId ?: mp.id,
-                            name = confirmedMeetingPointName ?: mp.name,
-                            address = confirmedMeetingPointAddress?.takeIf { it.isNotBlank() } ?: mp.address,
+                            name = sanitizedConfirmedName ?: RouteSearchService.sanitizeMeetingPointTitle(mp.name),
+                            address = sanitizedConfirmedAddress ?: RouteSearchService.sanitizeUserFacingAddress(mp.address),
                             coordinates = confirmedMeetingPointCoords ?: mp.coordinates,
                             isConfirmedByUser = true
                         )
@@ -612,20 +619,21 @@ object SeparationDetector {
                     val originRef = movingLocations.firstOrNull() ?: originCoords
                     val confirmedItem = MeetingPointSuggestion(
                         id = confirmedMeetingPointId,
-                        name = confirmedMeetingPointName ?: "Ponto de Convergência Confirmado",
+                        name = sanitizedConfirmedName ?: "Ponto de Reencontro",
                         description = "Ponto confirmado pelo grupo antes de ${destination.ifBlank { "destino" }}",
-                        address = confirmedMeetingPointAddress?.takeIf { it.isNotBlank() } ?: "Na via rumo ao destino",
+                        address = sanitizedConfirmedAddress ?: "Na via rumo ao destino",
                         coordinates = confirmedMeetingPointCoords,
                         reason = "Confirmado pelo grupo no mapa",
                         aiAdvisoryNote = "Ponto de reencontro ativo para o comboio.",
                         participantEtas = participants.map { p ->
                             if (p.role == ParticipantRole.STATIONARY_HOST) {
-                                ParticipantMeetingEta(p.id, "${p.displayName} (No destino)", 0.0, 0)
+                                ParticipantMeetingEta(p.id, "${p.displayName} • No destino", 0.0, 0)
                             } else {
                                 val distToMp = GeoSpatialCalculator.distanceKm(p.location, confirmedMeetingPointCoords)
+                                val shortVehicle = p.vehicleLabel.substringBefore("•").trim()
                                 ParticipantMeetingEta(
                                     participantId = p.id,
-                                    participantName = "${p.displayName} (${p.vehicleLabel.substringBefore("•").trim()})",
+                                    participantName = if (shortVehicle.isNotBlank()) "${p.displayName} • $shortVehicle" else p.displayName,
                                     distanceKm = distToMp,
                                     etaMinutes = GeoSpatialCalculator.estimateEtaMinutes(distToMp, p.speedKmh)
                                 )
@@ -642,8 +650,8 @@ object SeparationDetector {
             } else if (enrichedMeetingPoint != null) {
                 val syncedMp = enrichedMeetingPoint.copy(
                     id = confirmedMeetingPointId ?: enrichedMeetingPoint.id,
-                    name = confirmedMeetingPointName ?: enrichedMeetingPoint.name,
-                    address = confirmedMeetingPointAddress?.takeIf { it.isNotBlank() } ?: enrichedMeetingPoint.address,
+                    name = sanitizedConfirmedName ?: RouteSearchService.sanitizeMeetingPointTitle(enrichedMeetingPoint.name),
+                    address = sanitizedConfirmedAddress ?: RouteSearchService.sanitizeUserFacingAddress(enrichedMeetingPoint.address),
                     coordinates = confirmedMeetingPointCoords ?: enrichedMeetingPoint.coordinates,
                     isConfirmedByUser = confirmedMeetingPointId != null
                 )
@@ -662,15 +670,16 @@ object SeparationDetector {
                     if (p.role == ParticipantRole.STATIONARY_HOST) {
                         ParticipantMeetingEta(
                             participantId = p.id,
-                            participantName = "${p.displayName} (No destino)",
+                            participantName = "${p.displayName} • No destino",
                             distanceKm = 0.0,
                             etaMinutes = 0
                         )
                     } else {
                         val distToMp = GeoSpatialCalculator.distanceKm(p.location, routePointCoords)
+                        val shortVehicle = p.vehicleLabel.substringBefore("•").trim()
                         ParticipantMeetingEta(
                             participantId = p.id,
-                            participantName = "${p.displayName} (${p.vehicleLabel.substringBefore("•").trim()})",
+                            participantName = if (shortVehicle.isNotBlank()) "${p.displayName} • $shortVehicle" else p.displayName,
                             distanceKm = distToMp,
                             etaMinutes = GeoSpatialCalculator.estimateEtaMinutes(distToMp, p.speedKmh)
                         )
@@ -682,19 +691,19 @@ object SeparationDetector {
                 listOf(
                     MeetingPointSuggestion(
                         id = resolvedMpId,
-                        name = confirmedMeetingPointName ?: "Ponto de Convergência da Rota",
+                        name = sanitizedConfirmedName ?: "Parada sugerida na rota",
                         description = "Ponto de reencontro na rota antes de $destDisplay",
-                        address = confirmedMeetingPointAddress?.takeIf { it.isNotBlank() }
+                        address = sanitizedConfirmedAddress
                             ?: "Na via rumo a $destDisplay",
                         coordinates = routePointCoords,
-                        reason = "Posicionamento à frente do comboio sobre a rota",
+                        reason = "Local seguro à frente na rota do grupo",
                         aiAdvisoryNote = when {
                             primaryAlert != null && primaryAlert.reasonType == SeparationReason.OFF_PLANNED_ROUTE ->
-                                "${primaryAlert.separatedParticipantName} saiu ${formatDistanceBadge(primaryAlert.offRouteMeters)} da rota planejada. Este ponto fica à frente na via para reagrupar."
+                                "${primaryAlert.separatedParticipantName} saiu ${formatDistanceBadge(primaryAlert.offRouteMeters)} do trajeto. Sugerimos esta parada à frente para reagrupar."
                             primaryAlert != null ->
-                                "${primaryAlert.separatedParticipantName} ultrapassou o limite configurado de $maxDistKm km (está a ${primaryAlert.currentDistanceKm} km via PostGIS ST_Distance). Este ponto fica à frente na rota para ninguém voltar."
+                                "${primaryAlert.separatedParticipantName} está a ${primaryAlert.currentDistanceKm} km do grupo (limite de $maxDistKm km). Sugerimos esta parada à frente na rota para ninguém precisar voltar."
                             else ->
-                                "Ponto de reencontro alinhado na rota rumo a $destDisplay."
+                                "Parada sugerida ao longo da rota rumo a $destDisplay."
                         },
                         participantEtas = participantEtas,
                         isConfirmedByUser = confirmedMeetingPointId != null,

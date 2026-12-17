@@ -1,0 +1,170 @@
+package com.letsdrive.app
+
+import com.letsdrive.app.data.location.LiveNavigationGuidance
+import com.letsdrive.app.data.location.ManeuverDirection
+import com.letsdrive.app.data.location.NavigationStep
+import com.letsdrive.app.data.location.RouteSearchService
+import com.letsdrive.app.data.voice.NavigationVoiceCoordinator
+import com.letsdrive.app.domain.SeparationDetector
+import com.letsdrive.app.model.LatLng
+import com.letsdrive.app.model.ParticipantRole
+import com.letsdrive.app.model.TransportAvatarType
+import com.letsdrive.app.model.VehicleCatalog
+import com.letsdrive.app.model.VehicleSelection
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+class VoiceAvatarAndMeetingPointFixTest {
+
+    @Test
+    fun vehicleCatalogSupportsCarsMotorcyclesAndPersonModes() {
+        val moto = VehicleCatalog.format(
+            VehicleSelection(
+                avatarType = TransportAvatarType.MOTORCYCLE,
+                brand = "Honda",
+                model = "CG 160 Titan",
+                color = "Vermelho"
+            )
+        )
+        assertEquals("Honda CG 160 Titan • Vermelho", moto)
+        assertEquals(TransportAvatarType.MOTORCYCLE, VehicleCatalog.detectAvatarType(moto))
+        val parsedMoto = VehicleCatalog.parse(moto)
+        assertEquals(TransportAvatarType.MOTORCYCLE, parsedMoto.avatarType)
+        assertEquals("Honda", parsedMoto.brand)
+        assertEquals("CG 160 Titan", parsedMoto.model)
+        assertEquals("Vermelho", parsedMoto.color)
+
+        val person = VehicleCatalog.format(
+            VehicleSelection(
+                avatarType = TransportAvatarType.PERSON,
+                isCustom = true,
+                customText = "De carona"
+            )
+        )
+        assertEquals("Pessoa • De carona", person)
+        assertEquals(TransportAvatarType.PERSON, VehicleCatalog.detectAvatarType(person))
+        val parsedPerson = VehicleCatalog.parse(person)
+        assertEquals(TransportAvatarType.PERSON, parsedPerson.avatarType)
+        assertEquals("De carona", parsedPerson.customText)
+
+        assertEquals(TransportAvatarType.CAR, VehicleCatalog.detectAvatarType("Chevrolet Onix • Prata"))
+    }
+
+    @Test
+    fun navigationVoiceCoordinatorSpeaksAdvanceImmediateAndArrivalWithoutDuplicates() {
+        val coordinator = NavigationVoiceCoordinator()
+        val started = coordinator.onNavigationStarted("Janga", "Siga pela Av. Paulista")
+        assertTrue(started.contains("Janga"))
+        assertTrue(started.contains("Av. Paulista"))
+
+        val turnStep = NavigationStep(
+            instruction = "Vire à direita em Rua Paraná",
+            streetName = "Rua Paraná",
+            maneuverLocation = LatLng(-7.9400, -34.8730),
+            distanceMeters = 250,
+            durationSeconds = 20,
+            direction = ManeuverDirection.TURN_RIGHT
+        )
+
+        val advanceGuidance = LiveNavigationGuidance(
+            currentStep = turnStep,
+            nextStep = null,
+            distanceToManeuverMeters = 250,
+            formattedDistanceToManeuver = "250 m",
+            remainingDistanceKm = 1.2,
+            remainingEtaMinutes = 3,
+            activePolyline = emptyList(),
+            hasArrived = false,
+            isOffRouteForReroute = false
+        )
+        val advSpeech = coordinator.evaluateGuidanceSpeech(advanceGuidance, "Janga")
+        assertNotNull(advSpeech)
+        assertTrue(advSpeech.contains("250 metros"))
+        assertTrue(advSpeech.contains("Vire à direita"))
+        // Repetição dentro da mesma janela deve ser ignorada
+        assertNull(coordinator.evaluateGuidanceSpeech(advanceGuidance, "Janga"))
+
+        val immediateGuidance = advanceGuidance.copy(
+            distanceToManeuverMeters = 45,
+            formattedDistanceToManeuver = "50 m"
+        )
+        val immSpeech = coordinator.evaluateGuidanceSpeech(immediateGuidance, "Janga")
+        assertEquals("Vire à direita em Rua Paraná.", immSpeech)
+        assertNull(coordinator.evaluateGuidanceSpeech(immediateGuidance, "Janga"))
+
+        val arrivedGuidance = immediateGuidance.copy(hasArrived = true)
+        val arrivedSpeech = coordinator.evaluateGuidanceSpeech(arrivedGuidance, "Janga")
+        assertEquals("Você chegou ao destino: Janga.", arrivedSpeech)
+        assertNull(coordinator.evaluateGuidanceSpeech(arrivedGuidance, "Janga"))
+    }
+
+    @Test
+    fun userFacingStringsContainNoPostGisOrRawCoordinates() {
+        assertEquals(
+            "Ao longo da rota",
+            RouteSearchService.sanitizeUserFacingAddress("Localização GPS (-7.808, -34.922)", "Ao longo da rota")
+        )
+        assertEquals(
+            "Rua Castro Alves",
+            RouteSearchService.sanitizeUserFacingAddress("Rua Castro Alves", "Ao longo da rota")
+        )
+        val cleanedTitle = RouteSearchService.sanitizeMeetingPointTitle("Ponto de Convergência da Rota (2)")
+        assertFalse(cleanedTitle.contains("Convergência", ignoreCase = true))
+        assertFalse(cleanedTitle.contains("(-"))
+
+        val trip = SeparationDetector.buildTripState(
+            origin = "Localização GPS (-7.808, -34.922)",
+            destination = "Janga",
+            inviteCode = "#ABC123",
+            maxDistKm = 3.0,
+            isSeparated = true,
+            userDisplayName = "Anderson",
+            userVehicleName = "Citroën C3 • Prata",
+            userRole = ParticipantRole.MOVING_VEHICLE,
+            userLocation = LatLng(-7.808, -34.922),
+            originCoords = LatLng(-7.808, -34.922),
+            destinationCoords = LatLng(-7.940, -34.828)
+        )
+
+        val forbiddenTokens = listOf(
+            "PostGIS",
+            "ST_Distance",
+            "ST_DWithin",
+            "OSRM",
+            "Convergência",
+            "Simulação de Desvio",
+            "(-7.",
+            "(-34.",
+            "veículo(s)"
+        )
+
+        val textsToCheck = buildList {
+            trip.activeSeparationAlert?.let { add(it.detectedReason) }
+            trip.suggestedMeetingPoints.forEach { mp ->
+                add(mp.name)
+                add(mp.address)
+                add(mp.reason)
+                add(mp.aiAdvisoryNote)
+                mp.participantEtas.forEach { add(it.participantName) }
+            }
+            trip.participants.forEach { p ->
+                add(p.displayName)
+                add(p.vehicleLabel)
+                p.routeNote?.let { add(it) }
+            }
+        }
+
+        textsToCheck.forEach { value ->
+            forbiddenTokens.forEach { forbidden ->
+                assertFalse(
+                    value.contains(forbidden, ignoreCase = true),
+                    "Texto de usuário não deve conter '$forbidden': '$value'"
+                )
+            }
+        }
+    }
+}

@@ -59,6 +59,8 @@ import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantStatus
+import com.letsdrive.app.model.TransportAvatarType
+import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
 import com.mapbox.android.gestures.MoveGestureDetector
 import com.mapbox.common.MapboxOptions
@@ -582,14 +584,16 @@ actual fun NativeVectorMapView(
             val bearing = pose?.bearingDegrees ?: p.bearingDegrees ?: 0f
             val isSeparated = p.status == ParticipantStatus.SEPARATED
             val isFocused = focusedParticipantId == p.id
+            val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
             val quickBadge = p.quickStatus?.badgeText.orEmpty()
             val labelText = if (quickBadge.isNotBlank()) "${p.displayName} • $quickBadge" else p.displayName
 
-            val key = "veh_${p.id}_${labelText}_${p.isCurrentUser}_${isSeparated}_${isFocused}_$darkUi"
+            val key = "veh_${p.id}_${avatarType.name}_${labelText}_${p.isCurrentUser}_${isSeparated}_${isFocused}_$darkUi"
             val bmp = bitmapCache.getOrPut(key) {
                 createVehiclePuckBitmap(
                     density = density,
                     label = labelText,
+                    avatarType = avatarType,
                     isSelf = p.isCurrentUser,
                     isSeparated = isSeparated,
                     isFocused = isFocused,
@@ -601,14 +605,15 @@ actual fun NativeVectorMapView(
             val existing = participantAnnotationById[p.id]
             if (existing != null) {
                 existing.point = pt
-                // Só rotaciona o puck se o badge não estiver acoplado, ou mantemos o puck + seta nítida
                 existing.iconImageBitmap = bmp
+                existing.iconOffset = listOf(0.0, 12.0)
                 vehicleManager.update(existing)
             } else {
                 val created = vehicleManager.create(
                     PointAnnotationOptions()
                         .withPoint(pt)
                         .withIconImage(bmp)
+                        .withIconOffset(listOf(0.0, 12.0))
                 )
                 participantAnnotationById[p.id] = created
                 annotationIdToParticipantId[created.id] = p.id
@@ -858,33 +863,36 @@ private fun createHeadingArrowBitmap(
     density: Float,
     fillColor: Int
 ): Bitmap {
-    val px = (34f * density).toInt().coerceAtLeast(36)
+    // Anel externo transparente com ponteiro triangular para não cobrir o ícone do centro (carro/moto/pessoa)
+    val px = (52f * density).toInt().coerceAtLeast(52)
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val cx = px / 2f
     val cy = px / 2f
 
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.WHITE
-    }
-    canvas.drawCircle(cx, cy, 13f * density, bgPaint)
-
-    val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fillColor
+        alpha = 55
         style = Paint.Style.STROKE
-        strokeWidth = 2.6f * density
+        strokeWidth = 3f * density
     }
-    canvas.drawCircle(cx, cy, 13f * density, ringPaint)
+    canvas.drawCircle(cx, cy, 17.5f * density, haloPaint)
 
     val arrowPath = AndroidPath().apply {
-        moveTo(cx, cy - 8.5f * density)
-        lineTo(cx + 6.5f * density, cy + 6.5f * density)
-        lineTo(cx, cy + 3.2f * density)
-        lineTo(cx - 6.5f * density, cy + 6.5f * density)
+        moveTo(cx, cy - 25f * density)
+        lineTo(cx + 6.5f * density, cy - 16f * density)
+        lineTo(cx - 6.5f * density, cy - 16f * density)
         close()
     }
+    val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = 2f * density
+    }
+    canvas.drawPath(arrowPath, arrowStroke)
+
     val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#0F172A")
+        color = fillColor
         style = Paint.Style.FILL
     }
     canvas.drawPath(arrowPath, arrowPaint)
@@ -894,6 +902,7 @@ private fun createHeadingArrowBitmap(
 private fun createVehiclePuckBitmap(
     density: Float,
     label: String,
+    avatarType: TransportAvatarType,
     isSelf: Boolean,
     isSeparated: Boolean,
     isFocused: Boolean,
@@ -907,11 +916,11 @@ private fun createVehiclePuckBitmap(
     val shortLabel = if (label.length > 22) label.take(21) + "…" else label
     val textWidth = textPaint.measureText(shortLabel)
     val padX = 9f * density
-    val pillW = (textWidth + padX * 2).coerceAtLeast(54f * density)
+    val pillW = (textWidth + padX * 2).coerceAtLeast(56f * density)
     val pillH = 22f * density
-    val topOffset = 38f * density
-    val totalW = maxOf(pillW, 40f * density).toInt().coerceAtLeast(48)
-    val totalH = (topOffset + pillH + 4f * density).toInt().coerceAtLeast(48)
+    val topOffset = 44f * density
+    val totalW = maxOf(pillW, 44f * density).toInt().coerceAtLeast(50)
+    val totalH = (72f * density).toInt().coerceAtLeast(72)
 
     val bmp = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
@@ -940,23 +949,61 @@ private fun createVehiclePuckBitmap(
     val textY = topOffset + pillH / 2f - (textPaint.descent() + textPaint.ascent()) / 2f
     canvas.drawText(shortLabel, pillLeft + padX, textY, textPaint)
 
-    // Puck circular para participantes parados sem seta direcional
+    // Puck circular centralizado em y = 24dp (alinhado ao offset +12dp)
     val cx = totalW / 2f
-    val cy = topOffset / 2f
+    val cy = 24f * density
     val puckBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (isDarkSurface) AndroidColor.parseColor("#14181F") else AndroidColor.WHITE
     }
-    canvas.drawCircle(cx, cy, 13f * density, puckBg)
+    canvas.drawCircle(cx, cy, 15f * density, puckBg)
     val puckBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2.4f * density
         color = accentColor
     }
-    canvas.drawCircle(cx, cy, 13f * density, puckBorder)
-    val innerDot = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accentColor
+    canvas.drawCircle(cx, cy, 15f * density, puckBorder)
+
+    val glyphColor = if (isSelf) accentColor else {
+        if (isDarkSurface) AndroidColor.parseColor("#F5F7FA") else AndroidColor.parseColor("#111827")
     }
-    canvas.drawCircle(cx, cy, 5f * density, innerDot)
+    val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = glyphColor
+        style = Paint.Style.FILL
+    }
+    val glyphStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = glyphColor
+        style = Paint.Style.STROKE
+        strokeWidth = 1.7f * density
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    when (avatarType) {
+        TransportAvatarType.PERSON -> {
+            // Boneco de pessoa (cabeça + tronco arredondado)
+            canvas.drawCircle(cx, cy - 4.2f * density, 3.1f * density, glyphPaint)
+            val bodyRect = RectF(cx - 5.6f * density, cy + 0.3f * density, cx + 5.6f * density, cy + 8.5f * density)
+            canvas.drawArc(bodyRect, 180f, 180f, true, glyphPaint)
+        }
+        TransportAvatarType.MOTORCYCLE -> {
+            // Moto: duas rodas + quadro/guidão inclinado
+            canvas.drawCircle(cx - 5.4f * density, cy + 3.4f * density, 2.8f * density, glyphStroke)
+            canvas.drawCircle(cx + 5.4f * density, cy + 3.4f * density, 2.8f * density, glyphStroke)
+            canvas.drawLine(cx - 5.0f * density, cy + 2.8f * density, cx - 1.2f * density, cy - 1.8f * density, glyphStroke)
+            canvas.drawLine(cx - 1.2f * density, cy - 1.8f * density, cx + 3.2f * density, cy - 1.5f * density, glyphStroke)
+            canvas.drawLine(cx + 2.4f * density, cy - 4.4f * density, cx + 5.4f * density, cy + 3.2f * density, glyphStroke)
+            canvas.drawLine(cx + 0.8f * density, cy - 4.5f * density, cx + 4.0f * density, cy - 4.5f * density, glyphStroke)
+        }
+        TransportAvatarType.CAR -> {
+            // Carro: carroceria + cabine limpa
+            val cabin = RectF(cx - 4.8f * density, cy - 5.2f * density, cx + 4.8f * density, cy + 0.4f * density)
+            canvas.drawRoundRect(cabin, 2.4f * density, 2.4f * density, glyphPaint)
+            val body = RectF(cx - 7.0f * density, cy - 1.4f * density, cx + 7.0f * density, cy + 4.0f * density)
+            canvas.drawRoundRect(body, 2.2f * density, 2.2f * density, glyphPaint)
+            canvas.drawCircle(cx - 4.2f * density, cy + 4.6f * density, 1.8f * density, glyphPaint)
+            canvas.drawCircle(cx + 4.2f * density, cy + 4.6f * density, 1.8f * density, glyphPaint)
+        }
+    }
 
     return bmp
 }

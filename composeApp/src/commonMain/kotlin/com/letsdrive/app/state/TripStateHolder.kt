@@ -15,6 +15,8 @@ import com.letsdrive.app.data.model.SeparationCheckResultDto
 import com.letsdrive.app.data.model.TripDto
 import com.letsdrive.app.data.model.UserProfileDto
 import com.letsdrive.app.data.notification.PlatformNotifier
+import com.letsdrive.app.data.voice.NavigationVoiceCoordinator
+import com.letsdrive.app.data.voice.PlatformVoiceSpeaker
 import com.letsdrive.app.data.remote.SupabaseConfig
 import com.letsdrive.app.data.repository.AuthRepository
 import com.letsdrive.app.data.repository.TripRemoteRepository
@@ -91,6 +93,7 @@ data class AppUiState(
     val isLocationPermissionGranted: Boolean = true,
     val isSharingLocation: Boolean = true,
     val areNotificationsEnabled: Boolean = true,
+    val isVoiceGuidanceEnabled: Boolean = true,
     val isHardwareGpsActive: Boolean = false,
     val gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
     val isSimulatingSeparation: Boolean = false,
@@ -159,6 +162,7 @@ class TripStateHolder(
     private var activeNavSteps: List<NavigationStep> = emptyList()
     private var lastNavRerouteMark: TimeMark? = null
     private val snapshotSyncMutex = Mutex()
+    private val voiceCoordinator = NavigationVoiceCoordinator()
     private val pendingUploadLocation = MutableStateFlow<UploadLocationPayload?>(null)
 
     private var activeRemoteTripId: String? = null
@@ -581,7 +585,6 @@ class TripStateHolder(
         }
 
         val target = cachedConfirmedMeetingPointCoords
-            ?: trip.suggestedMeetingPoints.firstOrNull()?.coordinates
             ?: trip.destinationCoordinates
         val targetSig = "${(target.latitude * 1000).roundToInt()},${(target.longitude * 1000).roundToInt()}"
         val key = separated.joinToString("|") { p ->
@@ -1057,9 +1060,9 @@ class TripStateHolder(
                     SeparationReason.DISTANCE_THRESHOLD
                 }
                 val detectedReason = when {
-                    isOnlyOffRoute -> "Saiu ${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)} da rota planejada (OSRM)"
-                    sep.isOffRoute -> "Fora da rota (${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)}) e afastado ${sep.distanceFromLeaderKm} km (> $remoteMaxKm km)"
-                    else -> "Distância geodésica (${sep.distanceFromLeaderKm} km) ultrapassou o limite de $remoteMaxKm km (PostGIS ST_DWithin)"
+                    isOnlyOffRoute -> "Saiu ${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)} da rota"
+                    sep.isOffRoute -> "Fora da rota (${SeparationDetector.formatDistanceBadge(sep.offRouteDistanceMeters)}) e a ${sep.distanceFromLeaderKm} km do grupo"
+                    else -> "Está a ${sep.distanceFromLeaderKm} km do grupo (limite de $remoteMaxKm km)"
                 }
                 RouteSeparationAlert(
                     separatedParticipantId = sep.id,
@@ -1136,6 +1139,7 @@ class TripStateHolder(
                 areNotificationsEnabled = restored.notificationsEnabled,
                 isDemoModeEnabled = restored.isDemoModeEnabled,
                 themeMode = restored.themeMode,
+                isVoiceGuidanceEnabled = restored.voiceGuidanceEnabled,
                 maxSeparationDistanceKm = restored.maxSeparationKm,
                 recentTrips = sanitizedTrips,
                 currentTrip = updatedTrip
@@ -2536,7 +2540,7 @@ class TripStateHolder(
             _uiState.update {
                 it.copy(
                     isRoomOperationLoading = false,
-                    roomOperationError = "Para entrar em uma sala criada em outro aparelho ($formattedCode), conecte o Supabase em Ajustes → Banco Geoespacial (o Modo Local funciona apenas neste dispositivo)."
+                    roomOperationError = "Para entrar em uma sala criada em outro aparelho ($formattedCode), ative a Sincronização em Grupo nos Ajustes (o Modo Local funciona apenas neste aparelho)."
                 )
             }
         }
@@ -2776,6 +2780,8 @@ class TripStateHolder(
     }
 
     fun clearConfirmedMeetingPoint() {
+        val prevCoords = cachedConfirmedMeetingPointCoords
+        val prevName = cachedConfirmedMeetingPointName
         cachedConfirmedMeetingPointId = null
         cachedConfirmedMeetingPointName = null
         cachedConfirmedMeetingPointAddress = null
@@ -2786,6 +2792,10 @@ class TripStateHolder(
         lastMeetingPointEnrichKey = null
         lastDeviationRoutesKey = null
         autoNotifiedOwnMeetingArrivalId = null
+        meetingPointEnrichJob?.cancel()
+        deviationRoutesJob?.cancel()
+        cachedEnrichedMeetingPoints = emptyList()
+        cachedDeviationRoutes = emptyMap()
         if (currentUserQuickStatus == ConvoyQuickStatus.ARRIVED_MEETING_POINT ||
             currentUserQuickStatus == ConvoyQuickStatus.WAITING_AT_POINT
         ) {
@@ -2794,7 +2804,10 @@ class TripStateHolder(
         }
 
         _uiState.update { state ->
-            val cleared = state.copy(confirmedMeetingPointName = null)
+            val cleared = state.copy(
+                confirmedMeetingPointName = null,
+                isLoadingMeetingPoints = false
+            )
             cleared.copy(
                 currentTrip = rebuildTripForState(
                     state = cleared,
@@ -2803,9 +2816,19 @@ class TripStateHolder(
                 )
             )
         }
-        val latest = _uiState.value.currentTrip
-        scheduleMeetingPointEnrichmentIfNeeded(latest)
-        scheduleDeviationRoutesRefreshIfNeeded(latest)
+        val stateAfterClear = _uiState.value
+        val wasNavigatingRemovedPoint = stateAfterClear.isInAppNavigationActive && (
+            (prevName != null && stateAfterClear.navigationTargetLabel == prevName) ||
+                (prevCoords != null && stateAfterClear.navigationTargetCoordinates == prevCoords)
+            )
+        if (wasNavigatingRemovedPoint) {
+            startInAppNavigation(
+                targetCoords = stateAfterClear.currentTrip.destinationCoordinates,
+                targetLabel = stateAfterClear.currentTrip.destinationName
+            )
+        } else {
+            scheduleDeviationRoutesRefreshIfNeeded(stateAfterClear.currentTrip)
+        }
 
         val remoteTripId = activeRemoteTripId
         if (SupabaseConfig.isConfigured && remoteTripId != null) {
@@ -2851,6 +2874,16 @@ class TripStateHolder(
             steps = initialSteps
         )
 
+        if (state.isVoiceGuidanceEnabled) {
+            val startSpeech = voiceCoordinator.onNavigationStarted(
+                targetLabel = resolvedLabel,
+                firstInstruction = initialGuidance.currentStep.instruction
+            )
+            PlatformVoiceSpeaker.speak(startSpeech, flush = true)
+        } else {
+            voiceCoordinator.reset()
+        }
+
         _uiState.update {
             it.copy(
                 isInAppNavigationActive = true,
@@ -2871,6 +2904,8 @@ class TripStateHolder(
         activeNavGeometry = emptyList()
         activeNavSteps = emptyList()
         lastNavRerouteMark = null
+        voiceCoordinator.reset()
+        PlatformVoiceSpeaker.stop()
         _uiState.update {
             it.copy(
                 isInAppNavigationActive = false,
@@ -2897,6 +2932,12 @@ class TripStateHolder(
             routeGeometry = geom,
             steps = activeNavSteps
         )
+
+        if (state.isVoiceGuidanceEnabled) {
+            voiceCoordinator.evaluateGuidanceSpeech(guidance, targetLabel)?.let { speech ->
+                PlatformVoiceSpeaker.speak(speech, flush = true)
+            }
+        }
 
         _uiState.update { current ->
             if (!current.isInAppNavigationActive) current
@@ -3039,6 +3080,12 @@ class TripStateHolder(
                         statusBadge = signal.status.badgeText,
                         notificationPhrase = signal.status.notificationPhrase
                     )
+                    if (_uiState.value.isVoiceGuidanceEnabled) {
+                        PlatformVoiceSpeaker.speak(
+                            "${signal.participantName} ${signal.status.notificationPhrase}",
+                            flush = false
+                        )
+                    }
                 }
             }
     }
@@ -3063,8 +3110,18 @@ class TripStateHolder(
                     participantName = alert.separatedParticipantName,
                     distanceKm = alert.currentDistanceKm,
                     thresholdKm = alert.configuredThresholdKm,
-                    meetingPointName = trip.suggestedMeetingPoints.firstOrNull()?.name
+                    meetingPointName = if (_uiState.value.confirmedMeetingPointName != null) {
+                        trip.suggestedMeetingPoints.firstOrNull()?.name
+                    } else null
                 )
+                if (_uiState.value.isVoiceGuidanceEnabled) {
+                    val voiceAlert = if (alert.reasonType == SeparationReason.OFF_PLANNED_ROUTE) {
+                        "Atenção: ${alert.separatedParticipantName} saiu da rota."
+                    } else {
+                        "Atenção: ${alert.separatedParticipantName} está a ${alert.currentDistanceKm} quilômetros do grupo."
+                    }
+                    PlatformVoiceSpeaker.speak(voiceAlert, flush = false)
+                }
             }
         }
     }
@@ -3077,19 +3134,29 @@ class TripStateHolder(
         }
     }
 
+    fun toggleVoiceGuidance(enabled: Boolean) {
+        storageManager.persistVoiceGuidanceEnabled(enabled)
+        _uiState.update { it.copy(isVoiceGuidanceEnabled = enabled) }
+        if (!enabled) {
+            PlatformVoiceSpeaker.stop()
+        } else {
+            PlatformVoiceSpeaker.speak("Voz do Let's Drive ativada.", flush = true)
+        }
+    }
+
     fun sendTestSeparationNotification() {
         PlatformNotifier.requestPermissionIfNeeded()
         val state = _uiState.value
         val activeAlert = state.currentTrip.activeSeparationAlert
         val thresholdKm = state.maxSeparationDistanceKm
-        val participantName = activeAlert?.separatedParticipantName ?: "Veículo Teste"
+        val participantName = activeAlert?.separatedParticipantName ?: "Motorista Demo"
         val distanceKm = activeAlert?.currentDistanceKm ?: (((thresholdKm + 1.4) * 10.0).roundToInt() / 10.0)
         PlatformNotifier.notifySeparationAlert(
             participantName = participantName,
             distanceKm = distanceKm,
             thresholdKm = thresholdKm,
             meetingPointName = state.currentTrip.suggestedMeetingPoints.firstOrNull()?.name
-                ?: "Ponto de Convergência da Rota"
+                ?: "Parada sugerida na rota"
         )
     }
 
@@ -3156,8 +3223,14 @@ class TripStateHolder(
                     ?: HistoricalTripItem(
                         id = targetId,
                         dateLabel = "Hoje",
-                        originAddress = finishedTrip.originAddress.ifBlank { "Localização GPS" },
-                        destinationAddress = finishedTrip.destinationAddress.ifBlank { finishedTrip.destinationName },
+                        originAddress = RouteSearchService.sanitizeUserFacingAddress(
+                            finishedTrip.originAddress,
+                            fallback = "Minha localização"
+                        ),
+                        destinationAddress = RouteSearchService.sanitizeUserFacingAddress(
+                            finishedTrip.destinationAddress.ifBlank { finishedTrip.destinationName },
+                            fallback = "Destino"
+                        ),
                         isCompleted = isCompleted,
                         inviteCode = finishedTrip.inviteCode,
                         status = remoteStatus,

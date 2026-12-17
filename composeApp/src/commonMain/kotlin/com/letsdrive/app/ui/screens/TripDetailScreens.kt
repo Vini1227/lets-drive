@@ -22,6 +22,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.model.HistoricalTripItem
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.state.AppScreen
@@ -324,14 +325,20 @@ fun HistoryScreen(
                                             verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
                                             Text(
-                                                text = item.originAddress,
+                                                text = RouteSearchService.sanitizeUserFacingAddress(
+                                                    item.originAddress,
+                                                    fallback = "Minha localização"
+                                                ),
                                                 color = colors.textSecondary,
                                                 fontSize = 13.sp,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = item.destinationAddress,
+                                                text = RouteSearchService.sanitizeUserFacingAddress(
+                                                    item.destinationAddress,
+                                                    fallback = "Destino"
+                                                ),
                                                 color = colors.textPrimary,
                                                 fontSize = 15.sp,
                                                 fontWeight = FontWeight.SemiBold,
@@ -355,9 +362,13 @@ fun HistoryScreen(
                 item.status == "ACTIVE" &&
                 isSupabaseConnected &&
                 item.inviteCode.isNotBlank()
+            val cleanModalDestination = RouteSearchService.sanitizeUserFacingAddress(
+                item.destinationAddress,
+                fallback = "Destino"
+            )
             val modalTitle = item.tripName.takeIf {
-                it.isNotBlank() && it != "Rota até ${item.destinationAddress}"
-            } ?: item.destinationAddress
+                it.isNotBlank() && it != "Rota até ${item.destinationAddress}" && it != "Rota até $cleanModalDestination"
+            } ?: cleanModalDestination
             val modalStatus = when {
                 isCurrentActive -> "Em andamento neste aparelho"
                 isRejoinableRemote -> "Sala ativa no servidor"
@@ -506,6 +517,7 @@ fun SettingsScreen(
     maxSeparationDistanceKm: Double,
     isSharingLocation: Boolean,
     areNotificationsEnabled: Boolean = true,
+    isVoiceGuidanceEnabled: Boolean = true,
     isSupabaseConnected: Boolean = false,
     supabaseProjectUrl: String = "",
     isCurrentUserHost: Boolean = true,
@@ -515,6 +527,7 @@ fun SettingsScreen(
     onUpdateMaxDistance: (Double) -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit = {},
+    onToggleVoiceGuidance: (Boolean) -> Unit = {},
     onToggleDemoMode: (Boolean) -> Unit = {},
     onUpdateThemeMode: (AppThemeMode) -> Unit = {},
     onTestNotification: () -> Unit = {},
@@ -757,6 +770,38 @@ fun SettingsScreen(
                                 )
                             )
                         }
+                        Spacer(Modifier.height(12.dp))
+                        HorizontalDivider(color = FigmaTextSubtle.copy(alpha = 0.25f))
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Voz na Navegação e Avisos",
+                                    color = FigmaTextWhite,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Falar curvas, chegada e avisos do grupo em português sem precisar olhar para a tela.",
+                                    color = FigmaTextMuted,
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Switch(
+                                checked = isVoiceGuidanceEnabled,
+                                onCheckedChange = onToggleVoiceGuidance,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = FigmaTealPrimary
+                                )
+                            )
+                        }
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(
                             onClick = onTestNotification,
@@ -942,7 +987,7 @@ fun SettingsScreen(
                         onDismissRequest = { showDbDialog = false },
                         containerColor = FigmaSheetBg,
                         title = {
-                            Text("Conectar Supabase PostGIS", color = FigmaTextWhite, fontWeight = FontWeight.Bold)
+                            Text("Configurar Sincronização em Nuvem", color = FigmaTextWhite, fontWeight = FontWeight.Bold)
                         },
                         text = {
                             Column {
@@ -1104,7 +1149,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = "Veículo",
+                    text = "Veículo ou modo no mapa",
                     color = colors.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold

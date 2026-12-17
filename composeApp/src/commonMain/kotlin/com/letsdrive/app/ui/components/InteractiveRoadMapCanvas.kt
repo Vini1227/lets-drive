@@ -45,6 +45,8 @@ import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
+import com.letsdrive.app.model.TransportAvatarType
+import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.ui.theme.*
 import kotlin.math.*
 
@@ -1116,19 +1118,16 @@ fun InteractiveRoadMapCanvas(
                         .clickable { onSelectParticipant(p.id) },
                     contentAlignment = Alignment.Center
                 ) {
-                    val markerBearing = smoothedPoses[p.id]?.bearingDegrees ?: p.bearingDegrees
+                    val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
                     Icon(
-                        imageVector = when {
-                            markerBearing != null -> Icons.Default.Navigation
-                            else -> Icons.Default.DirectionsCar
+                        imageVector = when (avatarType) {
+                            TransportAvatarType.PERSON -> Icons.Default.Person
+                            TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
+                            TransportAvatarType.CAR -> Icons.Default.DirectionsCar
                         },
                         contentDescription = p.displayName,
                         tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
-                        modifier = if (markerBearing != null) {
-                            Modifier.size(17.dp).rotate(markerBearing)
-                        } else {
-                            Modifier.size(18.dp)
-                        }
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 

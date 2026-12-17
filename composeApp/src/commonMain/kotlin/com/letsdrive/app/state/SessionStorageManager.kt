@@ -19,7 +19,8 @@ data class RestoredSessionSnapshot(
     val notificationsEnabled: Boolean,
     val recentTrips: List<HistoricalTripItem>,
     val isDemoModeEnabled: Boolean = false,
-    val themeMode: AppThemeMode = AppThemeMode.DARK
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val voiceGuidanceEnabled: Boolean = true
 )
 
 /**
@@ -43,6 +44,7 @@ class SessionStorageManager {
         const val KEY_DEMO_MODE_ENABLED = "pref_demo_mode_enabled"
         const val KEY_DISMISSED_HISTORY_KEYS_JSON = "pref_dismissed_history_keys_json"
         const val KEY_THEME_MODE = "pref_theme_mode"
+        const val KEY_VOICE_GUIDANCE_ENABLED = "pref_voice_guidance_enabled"
 
         val LEGACY_SEED_HISTORY_IDS = setOf("h1", "h2", "h3", "h4", "h5", "h6", "h7")
     }
@@ -58,6 +60,7 @@ class SessionStorageManager {
         val savedTrips = loadPersistedRecentTrips().orEmpty()
         val savedDemoMode = isDemoModeEnabled()
         val savedThemeMode = loadThemeMode()
+        val savedVoiceEnabled = loadVoiceGuidanceEnabled()
 
         val savedName = PlatformStorage.getString(KEY_USER_NAME, "").trim().ifBlank { "Viajante" }
         val savedHandle = PlatformStorage.getString(KEY_USER_HANDLE, savedName).trim().ifBlank { savedName }
@@ -78,7 +81,8 @@ class SessionStorageManager {
             notificationsEnabled = savedNotifications,
             recentTrips = savedTrips,
             isDemoModeEnabled = savedDemoMode,
-            themeMode = savedThemeMode
+            themeMode = savedThemeMode,
+            voiceGuidanceEnabled = savedVoiceEnabled
         )
     }
 
@@ -89,6 +93,13 @@ class SessionStorageManager {
 
     fun persistThemeMode(mode: AppThemeMode) {
         PlatformStorage.putString(KEY_THEME_MODE, mode.name)
+    }
+
+    fun loadVoiceGuidanceEnabled(): Boolean =
+        PlatformStorage.getBoolean(KEY_VOICE_GUIDANCE_ENABLED, true)
+
+    fun persistVoiceGuidanceEnabled(enabled: Boolean) {
+        PlatformStorage.putBoolean(KEY_VOICE_GUIDANCE_ENABLED, enabled)
     }
 
     fun persistProfileFields(

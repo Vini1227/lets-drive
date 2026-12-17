@@ -195,6 +195,8 @@ fun App() {
                         isNavigating = uiState.isInAppNavigationActive,
                         isRecalculatingNavigation = uiState.isRecalculatingNavigation,
                         liveGuidance = uiState.liveGuidance,
+                        isVoiceGuidanceEnabled = uiState.isVoiceGuidanceEnabled,
+                        onToggleVoiceGuidance = { stateHolder.toggleVoiceGuidance(it) },
                         onStartNavigation = { coords, label ->
                             stateHolder.startInAppNavigation(coords, label)
                         },
@@ -275,6 +277,7 @@ fun App() {
                                     maxSeparationDistanceKm = uiState.maxSeparationDistanceKm,
                                     isSharingLocation = uiState.isSharingLocation,
                                     areNotificationsEnabled = uiState.areNotificationsEnabled,
+                                    isVoiceGuidanceEnabled = uiState.isVoiceGuidanceEnabled,
                                     isSupabaseConnected = uiState.isSupabaseConnected,
                                     supabaseProjectUrl = uiState.supabaseProjectUrl,
                                     isCurrentUserHost = uiState.isCurrentUserTripHost,
@@ -284,6 +287,7 @@ fun App() {
                                     onUpdateMaxDistance = { stateHolder.updateMaxSeparationThreshold(it) },
                                     onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
                                     onToggleNotifications = { stateHolder.toggleNotifications(it) },
+                                    onToggleVoiceGuidance = { stateHolder.toggleVoiceGuidance(it) },
                                     onToggleDemoMode = { stateHolder.toggleDemoMode(it) },
                                     onUpdateThemeMode = { stateHolder.updateThemeMode(it) },
                                     onTestNotification = { stateHolder.sendTestSeparationNotification() },

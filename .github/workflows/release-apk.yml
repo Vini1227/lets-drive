@@ -44,9 +44,9 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Mapa Vetorial 3D a 60 FPS (Mapbox Maps SDK v11)**: renderização por GPU no Android com zoom infinito, perspectiva 3D inclinada (`pitch 52°`), rotação na direção do veículo (*heading-up* com nomes de ruas retos) e camada de **trânsito ao vivo**.
-            - **Movimento contínuo estilo Waze (`SmoothVehicleMotion` + GPS 750ms)**: interpolação quadro a quadro (60 FPS) para todos os carros do comboio, *snap-to-route* na via e captura de alta frequência com `FusedLocationProviderClient`.
-            - **Navegação Turn-by-Turn própria no app**: guiamento passo a passo com próxima manobra, distância, velocidade e recálculo automático direto no mapa do Let's Drive.
+            - **Sistema de Voz nativo em português (`pt-BR`)**: locução automática das manobras Turn-by-Turn (aviso antecipado, curva e chegada) e leitura dos avisos/afastamento do comboio, com botão de **Som/Mudo** no mapa e controle em Ajustes.
+            - **Ícones de Carro, Moto e Pessoa**: novo seletor **Carro | Moto | Pessoa** no cadastro inicial e Perfil (com catálogo de motos e carros) exibindo o boneco/ícone correspondente no mapa e na lista do grupo.
+            - **Ponto de Reencontro corrigido**: ao remover o ponto confirmado, o marcador e o traçado na rota são limpos imediatamente, voltando o guiamento para o destino final.
           files: lets-drive.apk
           draft: false
           prerelease: false

@@ -13,6 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -29,13 +31,16 @@ import androidx.compose.ui.unit.sp
 import com.letsdrive.app.data.location.GpsSignalStatus
 import com.letsdrive.app.data.location.LiveNavigationGuidance
 import com.letsdrive.app.data.location.ManeuverDirection
+import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.model.ConvoyQuickStatus
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
 import com.letsdrive.app.model.SeparationReason
+import com.letsdrive.app.model.TransportAvatarType
 import com.letsdrive.app.model.Trip
+import com.letsdrive.app.model.VehicleCatalog
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.components.InteractiveRoadMapCanvas
 import com.letsdrive.app.ui.theme.*
@@ -71,6 +76,8 @@ fun SharedMapScreen(
     isNavigating: Boolean = false,
     isRecalculatingNavigation: Boolean = false,
     liveGuidance: LiveNavigationGuidance? = null,
+    isVoiceGuidanceEnabled: Boolean = true,
+    onToggleVoiceGuidance: (Boolean) -> Unit = {},
     onStartNavigation: (LatLng?, String?) -> Unit = { _, _ -> },
     onStopNavigation: () -> Unit = {},
     onSendQuickStatus: (ConvoyQuickStatus) -> Unit = {},
@@ -92,13 +99,28 @@ fun SharedMapScreen(
         }
     }
 
+    val confirmedMpOnMap = if (confirmedMeetingPointName != null) {
+        trip.suggestedMeetingPoints.firstOrNull { it.isConfirmedByUser }
+            ?: trip.suggestedMeetingPoints.firstOrNull()
+    } else {
+        null
+    }
+    val modalPreviewMp = if (showMeetingPointModal) {
+        trip.suggestedMeetingPoints.firstOrNull { it.id == selectedMeetingPointIdInModal }
+            ?: trip.suggestedMeetingPoints.firstOrNull()
+    } else {
+        null
+    }
+    val mapActiveMp = confirmedMpOnMap ?: modalPreviewMp
+
     Box(modifier = Modifier.fillMaxSize()) {
         InteractiveRoadMapCanvas(
             participants = trip.participants,
             isSimulatingSeparation = isSimulatingSeparation,
             focusedParticipantId = focusedParticipantId,
             focusRequestRevision = focusRequestRevision,
-            selectedMeetingPointName = trip.suggestedMeetingPoints.firstOrNull()?.name,
+            selectedMeetingPointName = (confirmedMeetingPointName ?: modalPreviewMp?.name)
+                ?.let { RouteSearchService.sanitizeMeetingPointTitle(it) },
             destinationName = trip.destinationName.substringBefore(",").trim().ifBlank { "Destino" },
             originCoordinates = trip.originCoordinates,
             destinationCoordinates = trip.destinationCoordinates,
@@ -106,9 +128,18 @@ fun SharedMapScreen(
             intermediateStopCoordinates = trip.intermediateStopCoordinates,
             routeGeometry = trip.routeGeometry,
             maxSeparationDistanceKm = trip.maxSeparationDistanceKm,
-            meetingPointCoordinates = trip.suggestedMeetingPoints.firstOrNull()?.coordinates,
+            meetingPointCoordinates = mapActiveMp?.coordinates,
             deviationRoutesByParticipant = trip.deviationRoutesByParticipant,
-            alternativeMeetingPoints = trip.suggestedMeetingPoints,
+            alternativeMeetingPoints = if (showMeetingPointModal) {
+                trip.suggestedMeetingPoints.map {
+                    it.copy(
+                        name = RouteSearchService.sanitizeMeetingPointTitle(it.name),
+                        address = RouteSearchService.sanitizeUserFacingAddress(it.address, "Ao longo da rota")
+                    )
+                }
+            } else {
+                emptyList()
+            },
             isPickingLocationOnMap = isPickingMeetingPointOnMap,
             onMapLocationPicked = { pickedCoords ->
                 onPickMeetingPointOnMap(pickedCoords)
@@ -139,6 +170,8 @@ fun SharedMapScreen(
                     guidance = liveGuidance,
                     isRecalculating = isRecalculatingNavigation,
                     speedKmh = selfNavSpeedKmh,
+                    isVoiceEnabled = isVoiceGuidanceEnabled,
+                    onToggleVoice = { onToggleVoiceGuidance(!isVoiceGuidanceEnabled) },
                     onStopNavigation = onStopNavigation,
                     onOpenMeetingPoints = {
                         onRequestMeetingPoints()
@@ -147,14 +180,11 @@ fun SharedMapScreen(
                 )
             } else {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
@@ -250,36 +280,36 @@ fun SharedMapScreen(
                             maxLines = 1
                         )
                     }
-                }
 
-                if (isDemoModeEnabled || isSimulatingSeparation) {
-                    FilterChip(
-                        selected = isSimulatingSeparation,
-                        onClick = onToggleSimulateSeparation,
-                        label = {
-                            Text(
-                                text = if (isSimulatingSeparation) "Em Desvio" else "Simular",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                    if (isDemoModeEnabled || isSimulatingSeparation) {
+                        FilterChip(
+                            selected = isSimulatingSeparation,
+                            onClick = onToggleSimulateSeparation,
+                            label = {
+                                Text(
+                                    text = if (isSimulatingSeparation) "Em Desvio" else "Simular",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Default.Radar,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = colors.surface.copy(alpha = 0.95f),
+                                labelColor = colors.textPrimary,
+                                selectedContainerColor = colors.warmAccent.copy(alpha = 0.20f),
+                                selectedLabelColor = colors.warmAccent,
+                                selectedLeadingIconColor = colors.warmAccent
                             )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Default.Radar,
-                                contentDescription = null,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = colors.surface.copy(alpha = 0.95f),
-                            labelColor = colors.textPrimary,
-                            selectedContainerColor = colors.warmAccent.copy(alpha = 0.20f),
-                            selectedLabelColor = colors.warmAccent,
-                            selectedLeadingIconColor = colors.warmAccent
                         )
-                    )
+                    }
                 }
-            }
             }
 
             AnimatedVisibility(visible = isPickingMeetingPointOnMap) {
@@ -397,7 +427,7 @@ fun SharedMapScreen(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Reencontro: $confirmedMeetingPointName",
+                                text = "Reencontro: ${RouteSearchService.sanitizeMeetingPointTitle(confirmedMeetingPointName)}",
                                 color = colors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -590,7 +620,10 @@ fun SharedMapScreen(
                                     text = rightMetric,
                                     color = colors.textPrimary,
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(end = 2.dp)
                                 )
                             }
                             Spacer(Modifier.height(4.dp))
@@ -899,6 +932,26 @@ fun SharedMapScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val participantAvatar = VehicleCatalog.detectAvatarType(p.vehicleLabel)
+                            Box(
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .background(if (p.isCurrentUser) colors.accentSoft else colors.surface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when (participantAvatar) {
+                                        TransportAvatarType.PERSON -> Icons.Default.Person
+                                        TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
+                                        TransportAvatarType.CAR -> Icons.Default.DirectionsCar
+                                    },
+                                    contentDescription = participantAvatar.label,
+                                    tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = "${p.displayName} • ${p.vehicleLabel}",
@@ -1034,7 +1087,8 @@ fun SharedMapScreen(
                 title = {
                     Column {
                         Text(
-                            text = selectedMp?.name ?: "Pontos de Reencontro",
+                            text = selectedMp?.let { RouteSearchService.sanitizeMeetingPointTitle(it.name) }
+                                ?: "Pontos de Reencontro",
                             color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
@@ -1090,7 +1144,7 @@ fun SharedMapScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text(
-                                            text = option.name,
+                                            text = RouteSearchService.sanitizeMeetingPointTitle(option.name),
                                             color = colors.textPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
@@ -1098,7 +1152,7 @@ fun SharedMapScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${option.categoryLabel} • ${option.address}",
+                                            text = "${option.categoryLabel} • ${RouteSearchService.sanitizeUserFacingAddress(option.address, "Ao longo da rota")}",
                                             color = colors.textSecondary,
                                             fontSize = 10.sp,
                                             maxLines = 1,
@@ -1119,8 +1173,14 @@ fun SharedMapScreen(
                         }
 
                         if (selectedMp != null) {
-                            Text(selectedMp.address, color = colors.textSecondary, fontSize = 12.sp)
-                            Spacer(Modifier.height(8.dp))
+                            if (suggestions.size <= 1) {
+                                Text(
+                                    text = RouteSearchService.sanitizeUserFacingAddress(selectedMp.address, "Ao longo da rota"),
+                                    color = colors.textSecondary,
+                                    fontSize = 12.sp
+                                )
+                                Spacer(Modifier.height(8.dp))
+                            }
                             Text(
                                 text = selectedMp.aiAdvisoryNote,
                                 color = colors.textPrimary,
@@ -1247,6 +1307,8 @@ private fun InAppTurnByTurnBanner(
     guidance: LiveNavigationGuidance,
     isRecalculating: Boolean,
     speedKmh: Int,
+    isVoiceEnabled: Boolean,
+    onToggleVoice: () -> Unit,
     onStopNavigation: () -> Unit,
     onOpenMeetingPoints: () -> Unit
 ) {
@@ -1306,24 +1368,47 @@ private fun InAppTurnByTurnBanner(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        onClick = onStopNavigation,
-                        shape = RoundedCornerShape(10.dp),
-                        color = bannerSurface
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Sair",
-                            color = Color(0xFFF87171),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                        )
+                        Surface(
+                            onClick = onToggleVoice,
+                            shape = RoundedCornerShape(10.dp),
+                            color = bannerSurface
+                        ) {
+                            Icon(
+                                imageVector = if (isVoiceEnabled) {
+                                    Icons.AutoMirrored.Filled.VolumeUp
+                                } else {
+                                    Icons.AutoMirrored.Filled.VolumeOff
+                                },
+                                contentDescription = if (isVoiceEnabled) "Silenciar voz" else "Ativar voz",
+                                tint = if (isVoiceEnabled) colors.accent else Color(0xFF94A3B8),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp).size(16.dp)
+                            )
+                        }
+                        Surface(
+                            onClick = onStopNavigation,
+                            shape = RoundedCornerShape(10.dp),
+                            color = bannerSurface
+                        ) {
+                            Text(
+                                text = "Sair",
+                                color = Color(0xFFF87171),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                     Text(
                         text = "${speedKmh.coerceAtLeast(0)} km/h",
                         color = Color(0xFF94A3B8),
                         fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

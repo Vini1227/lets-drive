@@ -209,7 +209,7 @@ private fun QuickGuestLoginDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(12.dp))
-                Text("Seu veículo", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Veículo ou modo no mapa", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
                 VehicleSelectorField(
                     vehicleLabel = guestVehicle,
@@ -675,7 +675,7 @@ fun RegisterScreen(
 
             Spacer(Modifier.height(12.dp))
 
-            Text("Seu veículo", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Veículo ou modo no mapa", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
             VehicleSelectorField(
                 vehicleLabel = vehicle,
