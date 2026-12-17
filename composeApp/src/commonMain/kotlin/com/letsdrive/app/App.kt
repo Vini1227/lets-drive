@@ -12,10 +12,11 @@ import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.state.TripStateHolder
 import com.letsdrive.app.ui.components.BindKeepScreenOn
 import com.letsdrive.app.ui.components.BindPlatformBackHandler
+import com.letsdrive.app.ui.components.BindSystemBarsTheme
 import com.letsdrive.app.ui.components.MainNavigationShell
 import com.letsdrive.app.ui.screens.*
-import com.letsdrive.app.ui.theme.FigmaDarkBg
 import com.letsdrive.app.ui.theme.LetsDriveTheme
+import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
 
 @Composable
 fun App() {
@@ -26,7 +27,10 @@ fun App() {
         onDispose { stateHolder.releaseResources() }
     }
 
-    LetsDriveTheme {
+    LetsDriveTheme(themeMode = uiState.themeMode) {
+        val colors = LetsDriveThemeTokens.colors
+        BindSystemBarsTheme(isDark = colors.isDark)
+
         BindPlatformBackHandler(
             enabled = uiState.currentScreen != AppScreen.WELCOME && uiState.currentScreen != AppScreen.HOME,
             onBack = { stateHolder.handleBackPress() }
@@ -38,7 +42,7 @@ fun App() {
 
         Surface(
             modifier = Modifier.fillMaxSize(),
-            color = FigmaDarkBg
+            color = colors.canvas
         ) {
             when (uiState.currentScreen) {
                 // Fluxo inicial sem barra inferior (Boas-vindas / Login / Cadastro)
@@ -270,10 +274,12 @@ fun App() {
                                     isCurrentUserHost = uiState.isCurrentUserTripHost,
                                     hasActiveRemoteTrip = uiState.currentTrip.inviteCode.isNotBlank() && uiState.isSupabaseConnected,
                                     isDemoModeEnabled = uiState.isDemoModeEnabled,
+                                    themeMode = uiState.themeMode,
                                     onUpdateMaxDistance = { stateHolder.updateMaxSeparationThreshold(it) },
                                     onToggleSharingLocation = { stateHolder.toggleLocationSharing(it) },
                                     onToggleNotifications = { stateHolder.toggleNotifications(it) },
                                     onToggleDemoMode = { stateHolder.toggleDemoMode(it) },
+                                    onUpdateThemeMode = { stateHolder.updateThemeMode(it) },
                                     onTestNotification = { stateHolder.sendTestSeparationNotification() },
                                     onUpdateSupabaseCredentials = { url, key -> stateHolder.updateSupabaseCredentials(url, key) },
                                     onLogoutClick = { stateHolder.logoutUser() },

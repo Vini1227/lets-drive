@@ -42,10 +42,11 @@ jobs:
           name: "Let's Drive ${{ github.ref_name }} (APK Android)"
           body: |
             ### Novidades da versão ${{ github.ref_name }}
-            - **Reencontro real**: cálculo de ponto intermediário na rota, seleção manual tocando no mapa e abertura direta no Waze ou Google Maps.
-            - **Pronto para a estrada**: rastreamento GPS em segundo plano (Android/iOS), tela ativa durante a viagem, marcador direcional (bússola), modo *Seguir* e ETA dinâmico com alerta de sinal desatualizado.
-            - **Avisos de comboio e geofencing**: comunicados rápidos em 1 toque (Abastecer, Parada, Pneu/Pane, Aguardando no ponto) e detecção automática de chegada ao ponto de encontro/destino.
-            - **Polimento multiplataforma**: cache offline de blocos do mapa em disco, leitor de QR Code nativo no Android (ML Kit pré-aquecido) e iOS (`AVFoundation`), saída suave mantendo o histórico e exclusão persistente de viagens.
+            - **Visual clean estilo Uber/Fintech**: suporte completo a **Tema Escuro, Claro e Sistema** (configurável em Ajustes) com barras do sistema integradas.
+            - **Seletor estruturado de veículo**: escolha **Marca + Modelo + Cor** com busca rápida ou opção *Outro* no Perfil e Cadastro.
+            - **Fluxo mais direto**: removidos os seletores de modo de uso (*Em movimento*, *Aguardando no local*, *A pé/Transporte*) para reduzir ruído visual.
+            - **Novo mapa minimalista**: estilo claro/escuro sincronizado com o tema do app, sem o círculo pontilhado gigante, com pinos limpos e folha inferior reorganizada.
+            - **Telas redesenhadas**: Início, Convite da Sala e Histórico com cartões de trajeto limpos e hierarquia clara.
           files: lets-drive.apk
           draft: false
           prerelease: false

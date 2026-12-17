@@ -22,6 +22,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.ui.components.LetsDriveBrandLogo
+import com.letsdrive.app.ui.components.VehicleSelectorField
+import com.letsdrive.app.ui.components.fintechTextFieldColors
 import com.letsdrive.app.ui.theme.*
 
 /**
@@ -73,12 +75,13 @@ fun WelcomeScreen(
                 }
             }
 
+            val colors = LetsDriveThemeTokens.colors
             Row(
                 modifier = Modifier
                     .width(280.dp)
                     .height(52.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(FigmaTealPrimary)
+                    .background(colors.accent)
                     .clickable(enabled = !isLoading) {
                         onClearError()
                         showQuickLoginDialog = true
@@ -88,14 +91,14 @@ fun WelcomeScreen(
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = colors.onAccent,
                         modifier = Modifier.size(18.dp),
                         strokeWidth = 2.dp
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "Conectando...",
-                        color = Color.White,
+                        color = colors.onAccent,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -103,14 +106,14 @@ fun WelcomeScreen(
                     Icon(
                         imageVector = Icons.Default.Bolt,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = colors.onAccent,
                         modifier = Modifier.size(19.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Começar Rápido (Nome e Veículo)",
-                        color = Color.White,
-                        fontSize = 13.sp,
+                        text = "Começar rápido",
+                        color = colors.onAccent,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
@@ -123,15 +126,15 @@ fun WelcomeScreen(
                     .width(280.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(FigmaSheetBg)
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp))
+                    .background(colors.surface)
+                    .border(1.dp, colors.borderStrong, RoundedCornerShape(14.dp))
                     .clickable(enabled = !isLoading) { onLoginClick() },
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    text = "Entrar com E-mail",
-                    color = FigmaTextWhite,
-                    fontSize = 13.sp,
+                    text = "Entrar com e-mail",
+                    color = colors.textPrimary,
+                    fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }
@@ -170,77 +173,63 @@ private fun QuickGuestLoginDialog(
 ) {
     var guestName by remember { mutableStateOf("") }
     var guestVehicle by remember { mutableStateOf("") }
+    val colors = LetsDriveThemeTokens.colors
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = FigmaSheetBg,
+        containerColor = colors.surface,
         title = {
             Text(
-                text = "Entrada Rápida na Viagem",
-                color = FigmaTextWhite,
-                fontSize = 16.sp,
+                text = "Entrada rápida",
+                color = colors.textPrimary,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "Entre direto sem senha para criar ou participar de uma viagem sincronizada em tempo real.",
-                    color = FigmaTextMuted,
+                    text = "Informe como deseja aparecer no mapa e qual veículo vai usar.",
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
                     lineHeight = 17.sp
                 )
                 Spacer(Modifier.height(12.dp))
-                Text("Seu Nome", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text("Seu nome", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 OutlinedTextField(
                     value = guestName,
                     onValueChange = { guestName = it },
                     placeholder = {
-                        Text("Ex: Caio / Prof. Silva", color = FigmaTextWhite.copy(alpha = 0.3f), fontSize = 12.sp)
+                        Text("Ex: Anderson / Caio", fontSize = 12.sp)
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(7.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FigmaTealPrimary,
-                        unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                        focusedTextColor = FigmaTextWhite,
-                        unfocusedTextColor = FigmaTextWhite
-                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fintechTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(10.dp))
-                Text("Seu Veículo / Status", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                    value = guestVehicle,
-                    onValueChange = { guestVehicle = it },
-                    placeholder = {
-                        Text("Ex: Fiat Uno / Aguardando", color = FigmaTextWhite.copy(alpha = 0.3f), fontSize = 12.sp)
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(7.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FigmaTealPrimary,
-                        unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                        focusedTextColor = FigmaTextWhite,
-                        unfocusedTextColor = FigmaTextWhite
-                    ),
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(Modifier.height(12.dp))
+                Text("Seu veículo", color = colors.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(6.dp))
+                VehicleSelectorField(
+                    vehicleLabel = guestVehicle,
+                    onVehicleChange = { guestVehicle = it },
+                    compact = true
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(guestName, guestVehicle) },
-                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
+                onClick = { onConfirm(guestName, guestVehicle.ifBlank { "Meu Veículo" }) },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = colors.accent)
             ) {
-                Text("Entrar Agora", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Entrar Agora", color = colors.onAccent, fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar", color = FigmaTextMuted)
+                Text("Cancelar", color = colors.textSecondary)
             }
         }
     )
@@ -256,13 +245,14 @@ private fun QuickGuestOutlineButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LetsDriveThemeTokens.colors
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .height(44.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(FigmaSheetBg)
-            .border(1.dp, FigmaTealPrimary.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+            .height(46.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surface)
+            .border(1.dp, colors.borderStrong, RoundedCornerShape(12.dp))
             .clickable(enabled = enabled) { onClick() },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -385,21 +375,11 @@ fun LoginScreen(
                     onClearError()
                 },
                 placeholder = {
-                    Text(
-                        "Digite Seu E-mail",
-                        color = FigmaTextWhite.copy(alpha = 0.25f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("seuemail@exemplo.com", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -419,22 +399,12 @@ fun LoginScreen(
                     onClearError()
                 },
                 placeholder = {
-                    Text(
-                        "Digite Sua Senha",
-                        color = FigmaTextWhite.copy(alpha = 0.25f),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("Sua senha", fontSize = 12.sp)
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -455,14 +425,13 @@ fun LoginScreen(
 
             Spacer(Modifier.height(24.dp))
 
-            // Botão Entrar (#10CEAB, rounded 6px)
+            val loginColors = LetsDriveThemeTokens.colors
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .shadow(2.dp, RoundedCornerShape(6.dp))
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(FigmaTealPrimary)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(loginColors.accent)
                     .clickable(enabled = !isLoading) {
                         onLoginWithEmail(username, password)
                     },
@@ -470,16 +439,16 @@ fun LoginScreen(
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = loginColors.onAccent,
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp
                     )
                 } else {
                     Text(
                         text = "Entrar",
-                        color = FigmaTextWhite,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = loginColors.onAccent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -677,16 +646,11 @@ fun RegisterScreen(
                     onClearError()
                 },
                 placeholder = {
-                    Text("Ex: Caio", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Ex: Anderson / Caio", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -701,38 +665,22 @@ fun RegisterScreen(
                     onClearError()
                 },
                 placeholder = {
-                    Text("seuemail@exemplo.com", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("seuemail@exemplo.com", fontSize = 12.sp)
                 },
                 singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(Modifier.height(12.dp))
 
-            Text("Veículo ou Status Padrão", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Text("Seu veículo", color = FigmaTextWhite, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(6.dp))
-            OutlinedTextField(
-                value = vehicle,
-                onValueChange = { vehicle = it },
-                placeholder = {
-                    Text("Ex: Fiat Uno / Em Casa", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
-                modifier = Modifier.fillMaxWidth()
+            VehicleSelectorField(
+                vehicleLabel = vehicle,
+                onVehicleChange = { vehicle = it },
+                compact = true
             )
 
             Spacer(Modifier.height(12.dp))
@@ -746,46 +694,41 @@ fun RegisterScreen(
                     onClearError()
                 },
                 placeholder = {
-                    Text("Crie Uma Senha (mínimo 6 dígitos)", color = FigmaTextWhite.copy(alpha = 0.25f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Mínimo de 6 dígitos", fontSize = 12.sp)
                 },
                 visualTransformation = PasswordVisualTransformation(),
                 singleLine = true,
-                shape = RoundedCornerShape(7.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = FigmaTealPrimary,
-                    unfocusedBorderColor = FigmaTextWhite.copy(alpha = 0.5f),
-                    focusedTextColor = FigmaTextWhite,
-                    unfocusedTextColor = FigmaTextWhite
-                ),
+                shape = RoundedCornerShape(12.dp),
+                colors = fintechTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
             Spacer(Modifier.height(20.dp))
 
+            val registerColors = LetsDriveThemeTokens.colors
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
-                    .shadow(2.dp, RoundedCornerShape(6.dp))
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(FigmaTealPrimary)
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(registerColors.accent)
                     .clickable(enabled = !isLoading) {
-                        onRegisterWithEmail(name, email, vehicle, password)
+                        onRegisterWithEmail(name, email, vehicle.ifBlank { "Meu Veículo" }, password)
                     },
                 contentAlignment = Alignment.Center
             ) {
                 if (isLoading) {
                     CircularProgressIndicator(
-                        color = Color.White,
+                        color = registerColors.onAccent,
                         modifier = Modifier.size(22.dp),
                         strokeWidth = 2.dp
                     )
                 } else {
                     Text(
                         text = "Concluir Cadastro",
-                        color = FigmaTextWhite,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        color = registerColors.onAccent,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }

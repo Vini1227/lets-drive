@@ -3,6 +3,7 @@ package com.letsdrive.app.state
 import com.letsdrive.app.data.local.PlatformStorage
 import com.letsdrive.app.model.HistoricalTripItem
 import com.letsdrive.app.model.ParticipantRole
+import com.letsdrive.app.ui.theme.AppThemeMode
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlin.random.Random
@@ -17,7 +18,8 @@ data class RestoredSessionSnapshot(
     val maxSeparationKm: Double,
     val notificationsEnabled: Boolean,
     val recentTrips: List<HistoricalTripItem>,
-    val isDemoModeEnabled: Boolean = false
+    val isDemoModeEnabled: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.DARK
 )
 
 /**
@@ -40,6 +42,7 @@ class SessionStorageManager {
         const val KEY_ACTIVE_TRIP_ROLE = "active_trip_role"
         const val KEY_DEMO_MODE_ENABLED = "pref_demo_mode_enabled"
         const val KEY_DISMISSED_HISTORY_KEYS_JSON = "pref_dismissed_history_keys_json"
+        const val KEY_THEME_MODE = "pref_theme_mode"
 
         val LEGACY_SEED_HISTORY_IDS = setOf("h1", "h2", "h3", "h4", "h5", "h6", "h7")
     }
@@ -54,6 +57,7 @@ class SessionStorageManager {
         val loggedIn = isLoggedIn()
         val savedTrips = loadPersistedRecentTrips().orEmpty()
         val savedDemoMode = isDemoModeEnabled()
+        val savedThemeMode = loadThemeMode()
 
         val savedName = PlatformStorage.getString(KEY_USER_NAME, "").trim().ifBlank { "Viajante" }
         val savedHandle = PlatformStorage.getString(KEY_USER_HANDLE, savedName).trim().ifBlank { savedName }
@@ -73,8 +77,18 @@ class SessionStorageManager {
             maxSeparationKm = savedMaxKm,
             notificationsEnabled = savedNotifications,
             recentTrips = savedTrips,
-            isDemoModeEnabled = savedDemoMode
+            isDemoModeEnabled = savedDemoMode,
+            themeMode = savedThemeMode
         )
+    }
+
+    fun loadThemeMode(): AppThemeMode {
+        val raw = PlatformStorage.getString(KEY_THEME_MODE, AppThemeMode.DARK.name)
+        return AppThemeMode.entries.firstOrNull { it.name == raw } ?: AppThemeMode.DARK
+    }
+
+    fun persistThemeMode(mode: AppThemeMode) {
+        PlatformStorage.putString(KEY_THEME_MODE, mode.name)
     }
 
     fun persistProfileFields(

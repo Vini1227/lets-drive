@@ -577,7 +577,7 @@ class RouteSearchService {
                 RouteMetrics(
                     distanceKm = distKm,
                     durationMinutes = durMin,
-                    mainHighwayName = legSummary ?: "BR-101 / AL-101",
+                    mainHighwayName = legSummary ?: "Rota sugerida",
                     destinationCoordinates = destCoords,
                     originCoordinates = originCoords,
                     routeGeometry = geometry.ifEmpty { buildFallbackRouteGeometry(originCoords, destCoords, stopCoords) },
@@ -607,7 +607,7 @@ class RouteSearchService {
         return RouteMetrics(
             distanceKm = roadKm.coerceAtLeast(1.5),
             durationMinutes = etaMin.coerceAtLeast(3),
-            mainHighwayName = if (stopCoords != null) "Rota com parada intermediária" else "BR-101 • Rota Principal",
+            mainHighwayName = if (stopCoords != null) "Rota com parada intermediária" else "Trajeto principal",
             destinationCoordinates = destCoords,
             originCoordinates = originCoords,
             routeGeometry = buildFallbackRouteGeometry(originCoords, destCoords, stopCoords),

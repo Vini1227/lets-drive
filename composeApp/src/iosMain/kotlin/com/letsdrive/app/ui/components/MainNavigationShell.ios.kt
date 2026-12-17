@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.UIKitViewController
 import androidx.compose.ui.window.ComposeUIViewController
 import com.letsdrive.app.state.AppScreen
+import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.UIKit.*
 import platform.darwin.NSObject
@@ -35,6 +36,7 @@ actual fun MainNavigationShell(
     modifier: Modifier,
     screenContent: @Composable (AppScreen) -> Unit
 ) {
+    val isDark = LetsDriveThemeTokens.colors.isDark
     val latestScreenState = rememberUpdatedState(currentScreen)
     val latestOnSelect = rememberUpdatedState(onSelectScreen)
     val latestOnPlus = rememberUpdatedState(onPlusButtonClick)
@@ -60,8 +62,12 @@ actual fun MainNavigationShell(
     UIKitViewController(
         factory = {
             val tabBarController = UITabBarController()
-            tabBarController.overrideUserInterfaceStyle = UIUserInterfaceStyle.UIUserInterfaceStyleDark
-            tabBarController.tabBar.tintColor = UIColor.whiteColor
+            tabBarController.overrideUserInterfaceStyle = if (isDark) {
+                UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            } else {
+                UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            }
+            tabBarController.tabBar.tintColor = if (isDark) UIColor.whiteColor else UIColor.blackColor
             tabBarController.delegate = delegate
 
             fun buildTabController(
@@ -141,6 +147,12 @@ actual fun MainNavigationShell(
         },
         modifier = modifier.fillMaxSize(),
         update = { tabBarController ->
+            tabBarController.overrideUserInterfaceStyle = if (isDark) {
+                UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            } else {
+                UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            }
+            tabBarController.tabBar.tintColor = if (isDark) UIColor.whiteColor else UIColor.blackColor
             val targetIdx = screenToIosTabIndex(currentScreen).toULong()
             if (tabBarController.selectedIndex != targetIdx) {
                 tabBarController.selectedIndex = targetIdx
@@ -162,6 +174,21 @@ actual fun BindKeepScreenOn(enabled: Boolean) {
         onDispose {
             UIApplication.sharedApplication.idleTimerDisabled = false
         }
+    }
+}
+
+@Composable
+actual fun BindSystemBarsTheme(isDark: Boolean) {
+    DisposableEffect(isDark) {
+        val style = if (isDark) {
+            UIUserInterfaceStyle.UIUserInterfaceStyleDark
+        } else {
+            UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        }
+        UIApplication.sharedApplication.windows.forEach { win ->
+            (win as? UIWindow)?.overrideUserInterfaceStyle = style
+        }
+        onDispose {}
     }
 }
 

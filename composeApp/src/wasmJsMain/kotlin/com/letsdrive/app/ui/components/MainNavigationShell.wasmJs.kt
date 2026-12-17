@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.theme.FigmaDarkBg
+import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.ImageFilter
 import org.jetbrains.skia.RuntimeEffect
@@ -236,6 +237,14 @@ actual fun MainNavigationShell(
     val latestOnPlus by rememberUpdatedState(onPlusButtonClick)
     val latestCommittedIdx by rememberUpdatedState(committedTabIndex)
 
+    val colors = LetsDriveThemeTokens.colors
+    val pillBgColor = if (colors.isDark) Color(0xDF121214) else Color(0xECFFFFFF)
+    val pillBorderTop = if (colors.isDark) Color.White.copy(alpha = 0.16f) else Color(0xFF0F172A).copy(alpha = 0.12f)
+    val pillBorderBottom = if (colors.isDark) Color.White.copy(alpha = 0.06f) else Color(0xFF0F172A).copy(alpha = 0.05f)
+    val activeSlotBg = if (colors.isDark) Color(0xFF2C2C30) else Color(0xFFE4E7EC)
+    val activeTabTint = colors.textPrimary
+    val inactiveTabTint = colors.textSecondary
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -273,18 +282,15 @@ actual fun MainNavigationShell(
                     }
                     .drawWithContent {
                         val barCorner = CornerRadius(size.height / 2f, size.height / 2f)
-                        // Fundo escuro translúcido da pílula principal (idêntico à Foto 1 do WhatsApp)
+                        // Fundo translúcido da pílula principal adaptado ao tema
                         drawRoundRect(
-                            color = Color(0xDF121214),
+                            color = pillBgColor,
                             cornerRadius = barCorner
                         )
                         // Borda fina sutil da pílula principal
                         drawRoundRect(
                             brush = Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.White.copy(alpha = 0.16f),
-                                    Color.White.copy(alpha = 0.06f)
-                                )
+                                colors = listOf(pillBorderTop, pillBorderBottom)
                             ),
                             cornerRadius = barCorner,
                             style = Stroke(width = 1.dp.toPx())
@@ -304,7 +310,7 @@ actual fun MainNavigationShell(
                             val topLeftY = (size.height - pillH) / 2f
 
                             drawRoundRect(
-                                color = Color(0xFF2C2C30).copy(alpha = restingAlpha),
+                                color = activeSlotBg.copy(alpha = restingAlpha),
                                 topLeft = Offset(topLeftX, topLeftY),
                                 size = Size(pillW, pillH),
                                 cornerRadius = CornerRadius(pillH / 2f, pillH / 2f)
@@ -336,13 +342,13 @@ actual fun MainNavigationShell(
                                 Icon(
                                     imageVector = if (isHighlighted) tab.selectedIcon else tab.unselectedIcon,
                                     contentDescription = tab.label,
-                                    tint = if (isHighlighted) Color.White else Color(0xFFA0A0A8),
+                                    tint = if (isHighlighted) activeTabTint else inactiveTabTint,
                                     modifier = Modifier.size(23.dp)
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
                                     text = tab.label,
-                                    color = if (isHighlighted) Color.White else Color(0xFFA0A0A8),
+                                    color = if (isHighlighted) activeTabTint else inactiveTabTint,
                                     fontSize = 10.sp,
                                     fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
                                     maxLines = 1
@@ -516,3 +522,6 @@ actual fun BindKeepScreenOn(enabled: Boolean) {
         }
     }
 }
+
+@Composable
+actual fun BindSystemBarsTheme(isDark: Boolean) = Unit

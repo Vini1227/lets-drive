@@ -28,3 +28,6 @@ expect fun BindPlatformBackHandler(
 
 @Composable
 expect fun BindKeepScreenOn(enabled: Boolean)
+
+@Composable
+expect fun BindSystemBarsTheme(isDark: Boolean)

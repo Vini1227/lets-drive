@@ -1,5 +1,6 @@
 package com.letsdrive.app.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -18,13 +19,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.model.HistoricalTripItem
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.state.AppScreen
 import com.letsdrive.app.ui.components.FigmaTopProfileBar
+import com.letsdrive.app.ui.components.FintechDistanceSlider
 import com.letsdrive.app.ui.components.MapTileLoader
+import com.letsdrive.app.ui.components.VehicleSelectorField
+import com.letsdrive.app.ui.components.fintechTextFieldColors
 import com.letsdrive.app.ui.theme.*
 import kotlin.math.roundToInt
 
@@ -46,19 +51,15 @@ fun HistoryScreen(
     onRefreshHistory: () -> Unit = {},
     onNavigateMenu: (AppScreen) -> Unit
 ) {
+    val colors = LetsDriveThemeTokens.colors
     var selectedHistoryItem by remember { mutableStateOf<HistoricalTripItem?>(null) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(FigmaDarkBg)
+            .background(colors.canvas)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 110.dp)
-        ) {
+        Column(modifier = Modifier.fillMaxSize()) {
             FigmaTopProfileBar(
                 userName = userHandle,
                 vehicleOrRoleLabel = userVehicle,
@@ -67,234 +68,278 @@ fun HistoryScreen(
                 onProfileClick = { onNavigateMenu(AppScreen.PROFILE) }
             )
 
-            Spacer(Modifier.height(24.dp))
-
-            Row(
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                    .fillMaxSize()
+                    .imePadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 110.dp)
             ) {
-                Text(
-                    text = "Viagens Recentes",
-                    color = FigmaTextWhite,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Spacer(Modifier.height(16.dp))
+
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onRefreshHistory() }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Refresh,
-                        contentDescription = "Atualizar histórico",
-                        tint = FigmaTealPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "Atualizar",
-                        color = FigmaTealPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                        text = "Viagens Recentes",
+                        color = colors.textPrimary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            if (recentTrips.isEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp, vertical = 28.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(FigmaSheetBg)
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 24.dp, vertical = 32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .background(FigmaTealPrimary.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onRefreshHistory() }
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.DirectionsCar,
-                            contentDescription = null,
-                            tint = FigmaTealPrimary,
-                            modifier = Modifier.size(28.dp)
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = "Atualizar histórico",
+                            tint = colors.accent,
+                            modifier = Modifier.size(16.dp)
                         )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = "Nenhuma viagem ainda",
-                        color = FigmaTextWhite,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = "Quando você criar ou participar de uma viagem em comboio, o histórico de rotas aparecerá aqui.",
-                        color = FigmaTextMuted,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(18.dp))
-                    Button(
-                        onClick = { onNavigateMenu(AppScreen.CONFIRM_ROUTE) },
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AddRoad,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "Criar Nova Viagem",
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            text = "Atualizar",
+                            color = colors.highlightText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }
-            } else {
-                recentTrips.forEach { item ->
+
+                Spacer(Modifier.height(14.dp))
+
+                if (recentTrips.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.surface,
+                        border = BorderStroke(1.dp, colors.borderSubtle),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 16.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 24.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.accentSoft),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DirectionsCar,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(26.dp)
+                                )
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Nenhuma viagem ainda",
+                                color = colors.textPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = "Quando você criar ou participar de uma viagem em comboio, o histórico de rotas aparecerá aqui.",
+                                color = colors.textSecondary,
+                                fontSize = 13.sp,
+                                lineHeight = 18.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(18.dp))
+                            Button(
+                                onClick = { onNavigateMenu(AppScreen.CONFIRM_ROUTE) },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.AddRoad,
+                                    contentDescription = null,
+                                    tint = colors.onAccent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Criar Nova Viagem",
+                                    color = colors.onAccent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                } else {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 21.dp, vertical = 10.dp)
+                            .padding(horizontal = 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        // Data e nome no canto superior direito
-                        val headerMeta = buildList {
-                            if (item.tripName.isNotBlank() && item.tripName != "Rota até ${item.destinationAddress}") {
-                                add(item.tripName)
+                        recentTrips.forEach { item ->
+                            val isCurrentActiveTrip = item.inviteCode.isNotBlank() &&
+                                item.inviteCode.equals(activeTripCode, ignoreCase = true)
+                            val isRejoinableRemote = !isCurrentActiveTrip &&
+                                item.status == "ACTIVE" &&
+                                isSupabaseConnected &&
+                                item.inviteCode.isNotBlank()
+                            val isActiveTrip = isCurrentActiveTrip || isRejoinableRemote
+                            val isCancelledTrip = item.status == "CANCELLED"
+
+                            val headerMeta = buildList {
+                                add(item.dateLabel)
+                                if (item.inviteCode.isNotBlank()) add(item.inviteCode)
+                            }.joinToString(" • ")
+
+                            val statusLabel = when {
+                                isCurrentActiveTrip -> "Ativa"
+                                isRejoinableRemote -> "Sala ativa"
+                                isCancelledTrip -> "Cancelada"
+                                else -> "Concluída"
                             }
-                            add(item.dateLabel)
-                            if (item.inviteCode.isNotBlank()) add(item.inviteCode)
-                        }.joinToString(" • ")
-                        Text(
-                            text = headerMeta,
-                            color = FigmaTextSubtle,
-                            fontSize = 11.sp,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(end = 6.dp, bottom = 4.dp)
-                        )
+                            val statusBgColor = when {
+                                isActiveTrip -> colors.accentSoft
+                                isCancelledTrip -> colors.danger.copy(alpha = 0.14f)
+                                else -> colors.surfaceElevated
+                            }
+                            val statusTextColor = when {
+                                isActiveTrip -> colors.highlightText
+                                isCancelledTrip -> colors.danger
+                                else -> colors.textSecondary
+                            }
 
-                        val isCurrentActiveTrip = item.inviteCode.isNotBlank() &&
-                            item.inviteCode.equals(activeTripCode, ignoreCase = true)
-                        val isRejoinableRemote = !isCurrentActiveTrip &&
-                            item.status == "ACTIVE" &&
-                            isSupabaseConnected &&
-                            item.inviteCode.isNotBlank()
-                        val isActiveTrip = isCurrentActiveTrip || isRejoinableRemote
-                        val isCancelledTrip = item.status == "CANCELLED"
-                        val statusLabel = when {
-                            isCurrentActiveTrip -> "Em Andamento • Mapa"
-                            isRejoinableRemote -> "Sala Ativa • Entrar"
-                            isCancelledTrip -> "Viagem Cancelada"
-                            else -> "Viagem Concluída"
-                        }
-                        val statusColor = when {
-                            isActiveTrip -> FigmaTealPrimary
-                            isCancelledTrip -> FigmaDangerRed
-                            else -> FigmaTextWhite
-                        }
-                        val statusIcon = when {
-                            isActiveTrip -> Icons.Default.DirectionsCar
-                            isCancelledTrip -> Icons.Default.Cancel
-                            else -> Icons.Default.CheckCircle
-                        }
-
-                        // Card bg white 16% opacity, rounded 7px
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(7.dp))
-                                .background(Color.White.copy(alpha = 0.16f))
-                                .then(
-                                    if (isActiveTrip) {
-                                        Modifier.border(1.dp, FigmaTealPrimary.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable { selectedHistoryItem = item }
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        ) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                // Linha 1: Origem + Tag de Status
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Surface(
+                                onClick = { selectedHistoryItem = item },
+                                shape = RoundedCornerShape(18.dp),
+                                color = colors.surface,
+                                border = BorderStroke(
+                                    width = 1.dp,
+                                    color = if (isActiveTrip) colors.accent.copy(alpha = 0.55f) else colors.borderSubtle
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    // Linha superior: data/código à esquerda + pill de status e excluir discreto à direita
                                     Row(
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.LocationOn,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                        Spacer(Modifier.width(10.dp))
                                         Text(
-                                            text = item.originAddress,
-                                            color = FigmaTextWhite,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Light,
-                                            maxLines = 1
+                                            text = headerMeta,
+                                            color = colors.textTertiary,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f).padding(end = 8.dp)
                                         )
+
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .background(statusBgColor)
+                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                            ) {
+                                                Text(
+                                                    text = statusLabel,
+                                                    color = statusTextColor,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+
+                                            if (!isCurrentActiveTrip && item.id.isNotBlank()) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(28.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable { onDeleteTripClick(item.id) },
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.DeleteOutline,
+                                                        contentDescription = "Excluir do histórico",
+                                                        tint = colors.textTertiary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
 
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = statusLabel,
-                                            color = statusColor,
-                                            fontSize = 10.sp,
-                                            fontWeight = if (isActiveTrip) FontWeight.Bold else FontWeight.Medium
-                                        )
-                                        Spacer(Modifier.width(5.dp))
-                                        Icon(
-                                            imageVector = statusIcon,
-                                            contentDescription = null,
-                                            tint = statusColor,
-                                            modifier = Modifier.size(14.dp)
-                                        )
+                                    // Bloco de trajeto estilo Uber/iFood Trips
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            modifier = Modifier.padding(top = 2.dp, bottom = 2.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.textSecondary)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(1.dp)
+                                                    .height(18.dp)
+                                                    .background(colors.borderStrong)
+                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(9.dp)
+                                                    .clip(CircleShape)
+                                                    .background(colors.accent)
+                                            )
+                                        }
+
+                                        Spacer(Modifier.width(12.dp))
+
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = item.originAddress,
+                                                color = colors.textSecondary,
+                                                fontSize = 13.sp,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = item.destinationAddress,
+                                                color = colors.textPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
-                                }
-
-                                Spacer(Modifier.height(10.dp))
-
-                                // Linha 2: Destino com pin verde-água (#10CEAB)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.WhereToVote,
-                                        contentDescription = null,
-                                        tint = FigmaTealPrimary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = item.destinationAddress,
-                                        color = FigmaTextWhite,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Light
-                                    )
                                 }
                             }
                         }
@@ -345,8 +390,9 @@ fun HistoryScreen(
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        val modalOnAccent = LetsDriveThemeTokens.colors.onAccent
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.LocationOn, contentDescription = null, tint = FigmaTextWhite, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Origem: ${item.originAddress}",
@@ -387,7 +433,7 @@ fun HistoryScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Abrir Mapa Ao Vivo", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Abrir Mapa Ao Vivo", color = modalOnAccent, fontWeight = FontWeight.Bold)
                             }
                         } else if (isRejoinableRemote) {
                             Button(
@@ -399,7 +445,7 @@ fun HistoryScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Reentrar na Sala ${item.inviteCode}", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Reentrar na Sala ${item.inviteCode}", color = modalOnAccent, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
@@ -422,7 +468,7 @@ fun HistoryScreen(
                                 shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Repetir esta Rota", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Repetir esta Rota", color = modalOnAccent, fontWeight = FontWeight.Bold)
                             }
                         }
 
@@ -465,10 +511,12 @@ fun SettingsScreen(
     isCurrentUserHost: Boolean = true,
     hasActiveRemoteTrip: Boolean = false,
     isDemoModeEnabled: Boolean = false,
+    themeMode: AppThemeMode = AppThemeMode.DARK,
     onUpdateMaxDistance: (Double) -> Unit,
     onToggleSharingLocation: (Boolean) -> Unit,
     onToggleNotifications: (Boolean) -> Unit = {},
     onToggleDemoMode: (Boolean) -> Unit = {},
+    onUpdateThemeMode: (AppThemeMode) -> Unit = {},
     onTestNotification: () -> Unit = {},
     onUpdateSupabaseCredentials: (url: String, key: String) -> Unit = { _, _ -> },
     onLogoutClick: () -> Unit,
@@ -500,27 +548,87 @@ fun SettingsScreen(
                 onProfileClick = { onNavigateMenu(AppScreen.PROFILE) }
             )
 
+            val colors = LetsDriveThemeTokens.colors
             Column(modifier = Modifier.padding(horizontal = 24.dp)) {
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "Configurações de Sincronização",
-                    color = FigmaTextWhite,
-                    fontSize = 18.sp,
+                    text = "Ajustes",
+                    color = colors.textPrimary,
+                    fontSize = 22.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Ajuste os alertas geoespaciais e permissões de localização.",
-                    color = FigmaTextMuted,
-                    fontSize = 12.sp
+                    text = "Aparência, alertas do grupo e privacidade.",
+                    color = colors.textSecondary,
+                    fontSize = 13.sp
                 )
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(20.dp))
 
-                // Card 1: Distância Máxima antes da Notificação
+                // Card 0: Aparência (Escuro / Claro / Sistema)
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaSheetBg),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Text(
+                            text = "Aparência",
+                            color = colors.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Escolha o tema visual do aplicativo e do mapa.",
+                            color = colors.textSecondary,
+                            fontSize = 12.sp
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.inputBg)
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(12.dp))
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            AppThemeMode.entries.forEach { option ->
+                                val selected = themeMode == option
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(9.dp))
+                                        .background(if (selected) colors.accent else Color.Transparent)
+                                        .clickable { onUpdateThemeMode(option) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = option.label,
+                                        color = if (selected) colors.onAccent else colors.textSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                // Card 1: Raio máximo de afastamento
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -529,28 +637,28 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Distância Máxima p/ Alerta",
-                                color = FigmaTextWhite,
+                                text = "Distância máxima de alerta",
+                                color = colors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
                                 text = "${(sliderVal * 10).roundToInt() / 10.0} km",
-                                color = FigmaNeonCyan,
+                                color = colors.highlightText,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "Usa consultas geoespaciais no PostgreSQL + PostGIS (geography(Point, 4326), ST_Distance e ST_DWithin) para disparar um alerta assim que a distância entre participantes ultrapassar este valor.",
-                            color = FigmaTextMuted,
+                            text = "Avise automaticamente quando algum veículo se distanciar além deste limite na rota.",
+                            color = colors.textSecondary,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(10.dp))
                         val canAdjustThreshold = !hasActiveRemoteTrip || isCurrentUserHost
-                        Slider(
+                        FintechDistanceSlider(
                             value = sliderVal,
                             enabled = canAdjustThreshold,
                             onValueChange = {
@@ -558,15 +666,13 @@ fun SettingsScreen(
                                 onUpdateMaxDistance((it * 10).roundToInt() / 10.0)
                             },
                             valueRange = 0.5f..15.0f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = FigmaTealPrimary,
-                                activeTrackColor = FigmaTealPrimary
-                            )
+                            steps = 28,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         if (!canAdjustThreshold) {
                             Text(
-                                text = "Durante uma viagem ativa, apenas o anfitrião da sala pode alterar o limite do grupo.",
-                                color = FigmaTextSubtle,
+                                text = "Durante uma viagem ativa, apenas o anfitrião da sala pode alterar este limite.",
+                                color = colors.textTertiary,
                                 fontSize = 11.sp,
                                 lineHeight = 15.sp
                             )
@@ -675,11 +781,13 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Card 3: Status da Conexão Supabase PostGIS + Menu Desenvolvedor recolhido
+                // Card 3: Status da Sincronização + Menu Avançado recolhido
                 Card(
-                    colors = CardDefaults.cardColors(containerColor = FigmaSheetBg),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    colors = CardDefaults.cardColors(containerColor = colors.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
                 ) {
                     Column(modifier = Modifier.padding(18.dp)) {
                         Row(
@@ -688,8 +796,8 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Banco Geoespacial (PostGIS)",
-                                color = FigmaTextWhite,
+                                text = "Sincronização em Grupo",
+                                color = colors.textPrimary,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -698,12 +806,12 @@ fun SettingsScreen(
                                     modifier = Modifier
                                         .size(8.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSupabaseConnected) FigmaMintLogo else FigmaOrangeLogo)
+                                        .background(if (isSupabaseConnected) colors.accent else colors.warmAccent)
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     text = if (isSupabaseConnected) "Conectado" else "Modo Local",
-                                    color = if (isSupabaseConnected) FigmaMintLogo else FigmaOrangeLogo,
+                                    color = if (isSupabaseConnected) colors.accent else colors.warmAccent,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -712,10 +820,10 @@ fun SettingsScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = if (isSupabaseConnected)
-                                "Conectado ao Supabase (PostGIS ativo). O Mapa de Ruas, Busca e Rotas já são gratuitos e funcionam sem chave de API."
+                                "Serviço em nuvem ativo para acompanhar participantes e avisos em tempo real."
                             else
-                                "Modo Local ativo: o Mapa de Ruas, Busca e Rotas já funcionam gratuitamente sem chave de API. Para sincronizar vários celulares em tempo real, conecte um projeto gratuito do Supabase.",
-                            color = FigmaTextMuted,
+                                "Modo local ativo. Para sincronizar vários aparelhos em tempo real, conecte suas credenciais em Opções avançadas.",
+                            color = colors.textSecondary,
                             fontSize = 12.sp,
                             lineHeight = 16.sp
                         )
@@ -852,16 +960,8 @@ fun SettingsScreen(
                                     onValueChange = { urlInput = it },
                                     label = { Text("Project URL (https://xyz.supabase.co)", fontSize = 11.sp) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(7.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = FigmaTealPrimary,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedLabelColor = FigmaTealPrimary,
-                                        unfocusedLabelColor = FigmaTextMuted,
-                                        cursorColor = FigmaTealPrimary
-                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = fintechTextFieldColors(),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                                 Spacer(Modifier.height(10.dp))
@@ -870,21 +970,14 @@ fun SettingsScreen(
                                     onValueChange = { keyInput = it },
                                     label = { Text("Anon Public Key (eyJ...)", fontSize = 11.sp) },
                                     singleLine = true,
-                                    shape = RoundedCornerShape(7.dp),
-                                    colors = OutlinedTextFieldDefaults.colors(
-                                        focusedBorderColor = FigmaTealPrimary,
-                                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                                        focusedTextColor = Color.White,
-                                        unfocusedTextColor = Color.White,
-                                        focusedLabelColor = FigmaTealPrimary,
-                                        unfocusedLabelColor = FigmaTextMuted,
-                                        cursorColor = FigmaTealPrimary
-                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    colors = fintechTextFieldColors(),
                                     modifier = Modifier.fillMaxWidth()
                                 )
                             }
                         },
                         confirmButton = {
+                            val onAccent = LetsDriveThemeTokens.colors.onAccent
                             Button(
                                 onClick = {
                                     onUpdateSupabaseCredentials(urlInput, keyInput)
@@ -892,7 +985,7 @@ fun SettingsScreen(
                                 },
                                 colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary)
                             ) {
-                                Text("Salvar e Conectar", color = Color.White)
+                                Text("Salvar e Conectar", color = onAccent, fontWeight = FontWeight.Bold)
                             }
                         },
                         dismissButton = {
@@ -939,8 +1032,8 @@ fun ProfileScreen(
 ) {
     var nameInput by remember(userName) { mutableStateOf(userName) }
     var vehicleInput by remember(userVehicle) { mutableStateOf(userVehicle) }
-    var roleInput by remember(userRole) { mutableStateOf(userRole) }
     var savedBanner by remember { mutableStateOf(false) }
+    val colors = LetsDriveThemeTokens.colors
 
     Box(
         modifier = Modifier
@@ -970,27 +1063,28 @@ fun ProfileScreen(
                 modifier = Modifier
                     .size(78.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFD9D9D9)),
+                    .background(colors.accentSoft)
+                    .border(1.dp, colors.accent.copy(alpha = 0.35f), CircleShape),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.PersonOutline,
                     contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(44.dp)
+                    tint = colors.accent,
+                    modifier = Modifier.size(40.dp)
                 )
             }
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(22.dp))
 
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 32.dp)
+                    .padding(horizontal = 24.dp)
             ) {
                 Text(
-                    text = "Seu Nome no Mapa",
-                    color = FigmaTextWhite,
+                    text = "Nome exibido no mapa",
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -1002,115 +1096,57 @@ fun ProfileScreen(
                         savedBanner = false
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(7.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FigmaTealPrimary,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = FigmaTealPrimary
-                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = fintechTextFieldColors(),
                     modifier = Modifier.fillMaxWidth()
                 )
 
                 Spacer(Modifier.height(16.dp))
 
                 Text(
-                    text = "Identificação (Ex: Fiat Uno, A pé, Em Casa)",
-                    color = FigmaTextWhite,
+                    text = "Veículo",
+                    color = colors.textSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(6.dp))
-                OutlinedTextField(
-                    value = vehicleInput,
-                    onValueChange = {
+                VehicleSelectorField(
+                    vehicleLabel = vehicleInput,
+                    onVehicleChange = {
                         vehicleInput = it
                         savedBanner = false
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(7.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = FigmaTealPrimary,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.25f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        cursorColor = FigmaTealPrimary
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(Modifier.height(18.dp))
-
-                Text(
-                    text = "Modo de Uso Principal",
-                    color = FigmaTextWhite,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.height(8.dp))
-
-                ParticipantRole.entries.forEach { role ->
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (roleInput == role) FigmaTealPrimary.copy(alpha = 0.2f) else FigmaSheetBg
-                            )
-                            .clickable {
-                                roleInput = role
-                                if (role == ParticipantRole.STATIONARY_HOST && vehicleInput == "Fiat Uno") {
-                                    vehicleInput = "Em Casa (Aguardando)"
-                                }
-                            }
-                            .padding(12.dp)
-                    ) {
-                        RadioButton(
-                            selected = roleInput == role,
-                            onClick = { roleInput = role },
-                            colors = RadioButtonDefaults.colors(selectedColor = FigmaTealPrimary)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = role.label,
-                            color = FigmaTextWhite,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium
-                        )
                     }
-                }
+                )
 
-                Spacer(Modifier.height(22.dp))
+                Spacer(Modifier.height(24.dp))
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(FigmaTealPrimary)
+                        .height(50.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.accent)
                         .clickable {
-                            onSaveProfile(nameInput, vehicleInput, roleInput)
+                            onSaveProfile(nameInput, vehicleInput, ParticipantRole.MOVING_VEHICLE)
                             savedBanner = true
                         },
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "Salvar Perfil",
-                        color = FigmaTextWhite,
-                        fontSize = 14.sp,
+                        text = "Salvar Alterações",
+                        color = colors.onAccent,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
 
                 if (savedBanner) {
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(12.dp))
                     Text(
                         text = "Perfil atualizado com sucesso!",
-                        color = FigmaTealPrimary,
-                        fontSize = 12.sp
+                        color = colors.accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }

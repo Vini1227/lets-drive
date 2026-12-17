@@ -28,6 +28,7 @@ import com.letsdrive.app.model.Participant
 import com.letsdrive.app.model.ParticipantRole
 import com.letsdrive.app.model.ParticipantStatus
 import com.letsdrive.app.model.RouteSeparationAlert
+import com.letsdrive.app.ui.theme.AppThemeMode
 import com.letsdrive.app.model.SeparationReason
 import com.letsdrive.app.model.Trip
 import com.letsdrive.app.model.TripStatus
@@ -91,6 +92,7 @@ data class AppUiState(
     val gpsStatus: GpsSignalStatus = GpsSignalStatus.SEARCHING_SATELLITES,
     val isSimulatingSeparation: Boolean = false,
     val isDemoModeEnabled: Boolean = false,
+    val themeMode: AppThemeMode = AppThemeMode.DARK,
     val focusedParticipantId: String? = "u1",
     val focusRequestRevision: Int = 0,
     val confirmedMeetingPointName: String? = null,
@@ -1121,6 +1123,7 @@ class TripStateHolder(
                 userRole = restored.role,
                 areNotificationsEnabled = restored.notificationsEnabled,
                 isDemoModeEnabled = restored.isDemoModeEnabled,
+                themeMode = restored.themeMode,
                 maxSeparationDistanceKm = restored.maxSeparationKm,
                 recentTrips = sanitizedTrips,
                 currentTrip = updatedTrip
@@ -3184,6 +3187,11 @@ class TripStateHolder(
         if (!enabled && wasSimulating) {
             toggleRouteSeparationSimulation()
         }
+    }
+
+    fun updateThemeMode(mode: AppThemeMode) {
+        storageManager.persistThemeMode(mode)
+        _uiState.update { it.copy(themeMode = mode) }
     }
 
     fun deleteHistoryTrip(itemId: String) {

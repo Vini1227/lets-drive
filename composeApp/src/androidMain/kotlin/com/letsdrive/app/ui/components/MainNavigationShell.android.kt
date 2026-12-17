@@ -1,6 +1,10 @@
 package com.letsdrive.app.ui.components
 
+import android.graphics.Color as AndroidColor
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -30,11 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.letsdrive.app.state.AppScreen
-import com.letsdrive.app.ui.theme.FigmaDarkBg
-import com.letsdrive.app.ui.theme.FigmaMintLogo
-import com.letsdrive.app.ui.theme.FigmaTealPrimary
-import com.letsdrive.app.ui.theme.FigmaTextMuted
-import com.letsdrive.app.ui.theme.FigmaTextWhite
+import com.letsdrive.app.ui.theme.LetsDriveThemeTokens
 
 private data class AndroidNavTab(
     val screen: AppScreen,
@@ -68,6 +68,7 @@ actual fun MainNavigationShell(
     modifier: Modifier,
     screenContent: @Composable (AppScreen) -> Unit
 ) {
+    val colors = LetsDriveThemeTokens.colors
     val isPlusFlowActive = currentScreen == AppScreen.JOIN_CODE ||
         currentScreen == AppScreen.CONFIRM_ROUTE ||
         currentScreen == AppScreen.ROOM_CREATED
@@ -75,7 +76,7 @@ actual fun MainNavigationShell(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(FigmaDarkBg)
+            .background(colors.canvas)
     ) {
         Crossfade(
             targetState = currentScreen,
@@ -87,12 +88,12 @@ actual fun MainNavigationShell(
 
         Column(modifier = Modifier.align(Alignment.BottomCenter)) {
             HorizontalDivider(
-                thickness = 0.6.dp,
-                color = Color.White.copy(alpha = 0.08f)
+                thickness = 0.75.dp,
+                color = colors.borderSubtle
             )
             NavigationBar(
-                containerColor = Color(0xFF161616),
-                contentColor = FigmaTextWhite,
+                containerColor = colors.navBarBg,
+                contentColor = colors.textPrimary,
                 tonalElevation = 0.dp
             ) {
                 LeftAndroidTabs.forEach { tab ->
@@ -116,11 +117,11 @@ actual fun MainNavigationShell(
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = FigmaMintLogo,
-                            selectedTextColor = FigmaTextWhite,
-                            indicatorColor = FigmaTealPrimary.copy(alpha = 0.20f),
-                            unselectedIconColor = FigmaTextMuted,
-                            unselectedTextColor = FigmaTextMuted
+                            selectedIconColor = colors.accent,
+                            selectedTextColor = colors.textPrimary,
+                            indicatorColor = colors.accentSoft,
+                            unselectedIconColor = colors.textSecondary,
+                            unselectedTextColor = colors.textSecondary
                         )
                     )
                 }
@@ -136,14 +137,14 @@ actual fun MainNavigationShell(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(if (isPlusFlowActive) FigmaTealPrimary else Color(0xFFE2E2E2))
+                            .background(if (isPlusFlowActive) colors.accent else colors.textPrimary)
                             .clickable(onClick = onPlusButtonClick),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Add,
                             contentDescription = "Nova viagem ou código",
-                            tint = if (isPlusFlowActive) Color.White else Color.Black,
+                            tint = if (isPlusFlowActive) colors.onAccent else colors.canvas,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -170,11 +171,11 @@ actual fun MainNavigationShell(
                             )
                         },
                         colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = FigmaMintLogo,
-                            selectedTextColor = FigmaTextWhite,
-                            indicatorColor = FigmaTealPrimary.copy(alpha = 0.20f),
-                            unselectedIconColor = FigmaTextMuted,
-                            unselectedTextColor = FigmaTextMuted
+                            selectedIconColor = colors.accent,
+                            selectedTextColor = colors.textPrimary,
+                            indicatorColor = colors.accentSoft,
+                            unselectedIconColor = colors.textSecondary,
+                            unselectedTextColor = colors.textSecondary
                         )
                     )
                 }
@@ -199,6 +200,27 @@ actual fun BindKeepScreenOn(enabled: Boolean) {
         onDispose {
             view.keepScreenOn = false
         }
+    }
+}
+
+@Composable
+actual fun BindSystemBarsTheme(isDark: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(view, isDark) {
+        val activity = view.context as? ComponentActivity
+        activity?.enableEdgeToEdge(
+            statusBarStyle = if (isDark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (isDark) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            }
+        )
+        onDispose {}
     }
 }
 

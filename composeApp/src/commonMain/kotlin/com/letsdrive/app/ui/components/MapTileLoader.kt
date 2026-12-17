@@ -24,18 +24,23 @@ import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
-enum class MapBaseStyle(val label: String) {
-    OSM_STREETS("Mapa de Ruas"),
-    HIGHWAY_STREETS("Mapa Rodoviário"),
-    DARK_GRAY("Mapa Escuro"),
-    GRID_ONLY("Grade Offline")
+enum class MapBaseStyle(
+    val label: String,
+    val isLight: Boolean,
+    val hasReferenceOverlay: Boolean = false
+) {
+    UBER_DARK("Escuro Minimalista", isLight = false, hasReferenceOverlay = true),
+    UBER_LIGHT("Claro Minimalista", isLight = true, hasReferenceOverlay = true),
+    DETAILED_STREETS("Ruas Detalhadas", isLight = true, hasReferenceOverlay = false),
+    GRID_ONLY("Grade Offline", isLight = false, hasReferenceOverlay = false)
 }
 
 data class TileCoord(
     val style: MapBaseStyle,
     val z: Int,
     val x: Int,
-    val y: Int
+    val y: Int,
+    val isOverlay: Boolean = false
 )
 
 data class ResolvedTileBitmap(
@@ -51,7 +56,7 @@ data class ResolvedTileBitmap(
  */
 object MapTileLoader {
 
-    private const val MAX_CACHED_TILES = 180
+    private const val MAX_CACHED_TILES = 260
     private const val FAILED_RETRY_COOLDOWN_MS = 4_000L
 
     private val loaderScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -185,7 +190,8 @@ object MapTileLoader {
     }
 
     private fun tileDiskKey(coord: TileCoord): String {
-        return "${coord.style.name}_${coord.z}_${coord.x}_${coord.y}.png"
+        val suffix = if (coord.isOverlay) "_ref" else ""
+        return "${coord.style.name}_${coord.z}_${coord.x}_${coord.y}${suffix}.png"
     }
 
     @OptIn(ExperimentalResourceApi::class)
@@ -242,18 +248,34 @@ object MapTileLoader {
 
     private fun buildCandidateUrls(coord: TileCoord): List<String> {
         return when (coord.style) {
-            MapBaseStyle.OSM_STREETS -> listOf(
-                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png",
-                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
-            )
-            MapBaseStyle.HIGHWAY_STREETS -> listOf(
-                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
-                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
-            )
-            MapBaseStyle.DARK_GRAY -> listOf(
-                "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
-                "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
-            )
+            MapBaseStyle.UBER_DARK -> if (coord.isOverlay) {
+                listOf(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+                )
+            } else {
+                listOf(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+                )
+            }
+            MapBaseStyle.UBER_LIGHT -> if (coord.isOverlay) {
+                listOf(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+                )
+            } else {
+                listOf(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}"
+                )
+            }
+            MapBaseStyle.DETAILED_STREETS -> if (coord.isOverlay) {
+                emptyList()
+            } else {
+                listOf(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${coord.z}/${coord.y}/${coord.x}",
+                    "https://tile.openstreetmap.org/${coord.z}/${coord.x}/${coord.y}.png"
+                )
+            }
             MapBaseStyle.GRID_ONLY -> emptyList()
         }
     }

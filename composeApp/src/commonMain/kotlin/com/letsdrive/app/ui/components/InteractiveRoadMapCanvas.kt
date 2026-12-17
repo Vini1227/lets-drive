@@ -1,6 +1,5 @@
 package com.letsdrive.app.ui.components
 
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -31,6 +31,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -72,7 +73,8 @@ private fun projectToScreen(
     zoom: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
-    density: Float
+    density: Float,
+    verticalCenterRatio: Float = 0.42f
 ): Offset {
     val worldScale = 256.0 * density.toDouble() * 2.0.pow(zoom.toDouble())
     val camX = lonToMercatorX(cameraLon) * worldScale
@@ -81,7 +83,7 @@ private fun projectToScreen(
     val ptY = latToMercatorY(point.latitude) * worldScale
     return Offset(
         x = (viewportWidthPx * 0.5 + (ptX - camX)).toFloat(),
-        y = (viewportHeightPx * 0.39 + (ptY - camY)).toFloat()
+        y = (viewportHeightPx * verticalCenterRatio.toDouble() + (ptY - camY)).toFloat()
     )
 }
 
@@ -92,13 +94,14 @@ internal fun screenToLatLng(
     zoom: Float,
     viewportWidthPx: Float,
     viewportHeightPx: Float,
-    density: Float
+    density: Float,
+    verticalCenterRatio: Float = 0.42f
 ): LatLng {
     val worldScale = 256.0 * density.toDouble() * 2.0.pow(zoom.toDouble())
     val camX = lonToMercatorX(cameraLon) * worldScale
     val camY = latToMercatorY(cameraLat) * worldScale
     val ptX = camX + (screenOffset.x - viewportWidthPx * 0.5)
-    val ptY = camY + (screenOffset.y - viewportHeightPx * 0.39)
+    val ptY = camY + (screenOffset.y - viewportHeightPx * verticalCenterRatio.toDouble())
     return LatLng(
         latitude = mercatorYToLat(ptY / worldScale),
         longitude = mercatorXToLon(ptX / worldScale)
@@ -158,19 +161,23 @@ fun InteractiveRoadMapCanvas(
     onSelectParticipant: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LetsDriveThemeTokens.colors
+    val themeDefaultStyle = if (colors.isDark) MapBaseStyle.UBER_DARK else MapBaseStyle.UBER_LIGHT
     val density = LocalDensity.current.density
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val centerRatio = if (showMapControls) 0.42f else 0.50f
 
     var cameraLat by remember { mutableStateOf((originCoordinates.latitude + destinationCoordinates.latitude) / 2.0) }
     var cameraLon by remember { mutableStateOf((originCoordinates.longitude + destinationCoordinates.longitude) / 2.0) }
     var mapZoom by remember { mutableStateOf(12.2f) }
     var hasInitializedCamera by remember { mutableStateOf(false) }
     var isFollowingSelf by remember { mutableStateOf(false) }
-    var mapStyle by remember { mutableStateOf(MapBaseStyle.OSM_STREETS) }
+    var manualStyleOverride by remember(themeDefaultStyle) { mutableStateOf<MapBaseStyle?>(null) }
+    val mapStyle = manualStyleOverride ?: themeDefaultStyle
 
     val tileRevision = MapTileLoader.revision
     val tileZ = mapZoom.roundToInt().coerceIn(3, 18)
-    val tileBounds = remember(cameraLat, cameraLon, mapZoom, viewportSize, density, tileZ) {
+    val tileBounds = remember(cameraLat, cameraLon, mapZoom, viewportSize, density, tileZ, centerRatio) {
         if (viewportSize.width <= 0 || viewportSize.height <= 0) {
             null
         } else {
@@ -182,8 +189,8 @@ fun InteractiveRoadMapCanvas(
             val tilesPerAxis = 1 shl tileZ
             val minTx = floor(((camX - w * 0.5) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
             val maxTx = floor(((camX + w * 0.5) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
-            val minTy = floor(((camY - h * 0.39) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
-            val maxTy = floor(((camY + h * 0.61) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            val minTy = floor(((camY - h * centerRatio.toDouble()) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
+            val maxTy = floor(((camY + h * (1.0 - centerRatio.toDouble())) / worldScale) * tilesPerAxis).toInt().coerceIn(0, tilesPerAxis - 1)
             intArrayOf(tileZ, minTx, maxTx, minTy, maxTy)
         }
     }
@@ -200,7 +207,10 @@ fun InteractiveRoadMapCanvas(
             val visibleCoords = buildList {
                 for (tx in minTx..maxTx) {
                     for (ty in minTy..maxTy) {
-                        add(TileCoord(mapStyle, z, tx, ty))
+                        add(TileCoord(mapStyle, z, tx, ty, isOverlay = false))
+                        if (mapStyle.hasReferenceOverlay) {
+                            add(TileCoord(mapStyle, z, tx, ty, isOverlay = true))
+                        }
                     }
                 }
             }
@@ -279,24 +289,8 @@ fun InteractiveRoadMapCanvas(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition()
-    val glowPulse by infiniteTransition.animateFloat(
-        initialValue = 10f,
-        targetValue = 16f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        )
-    )
-
     val effectiveRoute = remember(routeGeometry, originCoordinates, destinationCoordinates) {
         if (routeGeometry.size >= 2) routeGeometry else listOf(originCoordinates, destinationCoordinates)
-    }
-
-    val leaderLocation = remember(participants, originCoordinates) {
-        participants.firstOrNull { it.isCurrentUser && it.role != ParticipantRole.STATIONARY_HOST }?.location
-            ?: participants.firstOrNull { it.role != ParticipantRole.STATIONARY_HOST }?.location
-            ?: originCoordinates
     }
 
     val coastlineCoords = remember {
@@ -335,9 +329,18 @@ fun InteractiveRoadMapCanvas(
         )
     }
 
-    val isLightBaseMap = mapStyle == MapBaseStyle.OSM_STREETS || mapStyle == MapBaseStyle.HIGHWAY_STREETS
-    val canvasBackground = if (isLightBaseMap) Color(0xFFE9E5DF) else Color(0xFF040D1A)
+    val isLightBaseMap = mapStyle.isLight
+    val canvasBackground = when (mapStyle) {
+        MapBaseStyle.UBER_DARK -> Color(0xFF1F2227)
+        MapBaseStyle.UBER_LIGHT -> Color(0xFFECEEF1)
+        MapBaseStyle.DETAILED_STREETS -> Color(0xFFE9E5DF)
+        MapBaseStyle.GRID_ONLY -> Color(0xFF0B0D10)
+    }
     var hasAnyRealTile by remember { mutableStateOf(false) }
+    val mapTeal = colors.accent
+    val mapWarm = colors.warmAccent
+    val routeOutlineColor = if (isLightBaseMap) Color(0xFF064E46) else Color(0xFF071614)
+    val originRingColor = if (isLightBaseMap) Color.White else Color(0xFF11151B)
 
     Box(
         modifier = modifier
@@ -385,7 +388,8 @@ fun InteractiveRoadMapCanvas(
                                             zoom = mapZoom,
                                             viewportWidthPx = viewportSize.width.toFloat(),
                                             viewportHeightPx = viewportSize.height.toFloat(),
-                                            density = density
+                                            density = density,
+                                            verticalCenterRatio = centerRatio
                                         )
                                         currentOnMapLocationPicked?.invoke(tappedLatLng)
                                     }
@@ -399,7 +403,8 @@ fun InteractiveRoadMapCanvas(
                                             zoom = mapZoom,
                                             viewportWidthPx = viewportSize.width.toFloat(),
                                             viewportHeightPx = viewportSize.height.toFloat(),
-                                            density = density
+                                            density = density,
+                                            verticalCenterRatio = centerRatio
                                         )
                                         currentOnMapLocationPicked?.invoke(pickedLatLng)
                                     }
@@ -422,14 +427,15 @@ fun InteractiveRoadMapCanvas(
                 zoom = mapZoom,
                 viewportWidthPx = w,
                 viewportHeightPx = h,
-                density = density
+                density = density,
+                verticalCenterRatio = centerRatio
             )
 
             val worldScale = 256.0 * density.toDouble() * 2.0.pow(mapZoom.toDouble())
             val centerWorldX = lonToMercatorX(cameraLon) * worldScale
             val centerWorldY = latToMercatorY(cameraLat) * worldScale
 
-            // 1. Tiles cartográficos reais (OpenStreetMap / Esri World Street / Esri Dark Gray)
+            // 1. Tiles cartográficos reais (Base Uber Dark/Light + Camada de rótulos ou Ruas Detalhadas)
             val bounds = tileBounds
             var drawnAnyTile = false
             if (canvasTileRevision >= 0 && tileRevision >= 0 && mapStyle != MapBaseStyle.GRID_ONLY && bounds != null) {
@@ -441,35 +447,45 @@ fun InteractiveRoadMapCanvas(
                 val tilesPerAxis = 1 shl z
 
                 if ((maxTx - minTx + 1) * (maxTy - minTy + 1) <= 48) {
-                    for (tx in minTx..maxTx) {
-                        for (ty in minTy..maxTy) {
-                            val resolved = MapTileLoader.getCachedOrParent(TileCoord(mapStyle, z, tx, ty))
-                                ?: continue
-                            drawnAnyTile = true
-                            val leftPx = (w * 0.5 + ((tx.toDouble() / tilesPerAxis) * worldScale - centerWorldX))
-                            val rightPx = (w * 0.5 + (((tx + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldX))
-                            val topPx = (h * 0.39 + ((ty.toDouble() / tilesPerAxis) * worldScale - centerWorldY))
-                            val bottomPx = (h * 0.39 + (((ty + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldY))
+                    fun drawTileLayer(isOverlayLayer: Boolean) {
+                        for (tx in minTx..maxTx) {
+                            for (ty in minTy..maxTy) {
+                                val resolved = MapTileLoader.getCachedOrParent(
+                                    TileCoord(mapStyle, z, tx, ty, isOverlay = isOverlayLayer)
+                                ) ?: continue
+                                if (!isOverlayLayer) {
+                                    drawnAnyTile = true
+                                }
+                                val leftPx = (w * 0.5 + ((tx.toDouble() / tilesPerAxis) * worldScale - centerWorldX))
+                                val rightPx = (w * 0.5 + (((tx + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldX))
+                                val topPx = (h * centerRatio.toDouble() + ((ty.toDouble() / tilesPerAxis) * worldScale - centerWorldY))
+                                val bottomPx = (h * centerRatio.toDouble() + (((ty + 1).toDouble() / tilesPerAxis) * worldScale - centerWorldY))
 
-                            val bmp = resolved.bitmap
-                            val srcX = (resolved.srcFractionX * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0))
-                            val srcY = (resolved.srcFractionY * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
-                            val srcW = (resolved.srcFractionSize * bmp.width).roundToInt().coerceIn(1, (bmp.width - srcX).coerceAtLeast(1))
-                            val srcH = (resolved.srcFractionSize * bmp.height).roundToInt().coerceIn(1, (bmp.height - srcY).coerceAtLeast(1))
+                                val bmp = resolved.bitmap
+                                val srcX = (resolved.srcFractionX * bmp.width).roundToInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0))
+                                val srcY = (resolved.srcFractionY * bmp.height).roundToInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
+                                val srcW = (resolved.srcFractionSize * bmp.width).roundToInt().coerceIn(1, (bmp.width - srcX).coerceAtLeast(1))
+                                val srcH = (resolved.srcFractionSize * bmp.height).roundToInt().coerceIn(1, (bmp.height - srcY).coerceAtLeast(1))
 
-                            val dstX = floor(leftPx).toInt()
-                            val dstY = floor(topPx).toInt()
-                            val dstW = (ceil(rightPx).toInt() - dstX + 1).coerceAtLeast(1)
-                            val dstH = (ceil(bottomPx).toInt() - dstY + 1).coerceAtLeast(1)
+                                val dstX = floor(leftPx).toInt()
+                                val dstY = floor(topPx).toInt()
+                                val dstW = (ceil(rightPx).toInt() - dstX + 1).coerceAtLeast(1)
+                                val dstH = (ceil(bottomPx).toInt() - dstY + 1).coerceAtLeast(1)
 
-                            drawImage(
-                                image = bmp,
-                                srcOffset = IntOffset(srcX, srcY),
-                                srcSize = IntSize(srcW, srcH),
-                                dstOffset = IntOffset(dstX, dstY),
-                                dstSize = IntSize(dstW, dstH)
-                            )
+                                drawImage(
+                                    image = bmp,
+                                    srcOffset = IntOffset(srcX, srcY),
+                                    srcSize = IntSize(srcW, srcH),
+                                    dstOffset = IntOffset(dstX, dstY),
+                                    dstSize = IntSize(dstW, dstH)
+                                )
+                            }
                         }
+                    }
+
+                    drawTileLayer(isOverlayLayer = false)
+                    if (mapStyle.hasReferenceOverlay && drawnAnyTile) {
+                        drawTileLayer(isOverlayLayer = true)
                     }
                 }
             }
@@ -477,10 +493,12 @@ fun InteractiveRoadMapCanvas(
                 hasAnyRealTile = drawnAnyTile
             }
 
-            // 2. Fallback em grade/linha costeira APENAS quando sem tiles carregados ou no modo Grade Offline
+            // 2. Fallback em grade APENAS quando sem tiles carregados ou no modo Grade Offline
             if (!drawnAnyTile || mapStyle == MapBaseStyle.GRID_ONLY) {
-                if (isLightBaseMap && mapStyle != MapBaseStyle.GRID_ONLY) {
-                    drawRect(color = Color(0xFF040D1A))
+                val gridLineColor = if (isLightBaseMap && mapStyle != MapBaseStyle.GRID_ONLY) {
+                    Color.Black.copy(alpha = 0.08f)
+                } else {
+                    Color.White.copy(alpha = 0.08f)
                 }
                 val gridStepDeg = when {
                     mapZoom >= 14.5f -> 0.005
@@ -500,7 +518,7 @@ fun InteractiveRoadMapCanvas(
                     val pStart = toScreen(LatLng(latTick, minLon))
                     val pEnd = toScreen(LatLng(latTick, maxLon))
                     drawLine(
-                        color = Color(0xFF1E3A5F).copy(alpha = 0.22f),
+                        color = gridLineColor,
                         start = pStart,
                         end = pEnd,
                         strokeWidth = 1.2f
@@ -516,7 +534,7 @@ fun InteractiveRoadMapCanvas(
                     val pStart = toScreen(LatLng(maxLat, lonTick))
                     val pEnd = toScreen(LatLng(minLat, lonTick))
                     drawLine(
-                        color = Color(0xFF1E3A5F).copy(alpha = 0.22f),
+                        color = gridLineColor,
                         start = pStart,
                         end = pEnd,
                         strokeWidth = 1.2f
@@ -538,21 +556,7 @@ fun InteractiveRoadMapCanvas(
                         lineTo(-w, h * 2.5f)
                         close()
                     }
-                    drawPath(path = oceanPath, color = Color(0xFF031930))
-
-                    val shoreGlowPath = Path().apply {
-                        val first = toScreen(coastlineCoords.first())
-                        moveTo(first.x, first.y)
-                        coastlineCoords.drop(1).forEach { pt ->
-                            val off = toScreen(pt)
-                            lineTo(off.x, off.y)
-                        }
-                    }
-                    drawPath(
-                        path = shoreGlowPath,
-                        color = Color(0xFFF59E0B).copy(alpha = 0.22f),
-                        style = Stroke(width = 12f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    )
+                    drawPath(path = oceanPath, color = Color(0xFF0E1726))
                 }
 
                 regionalArterialCorridors.forEach { road ->
@@ -566,33 +570,13 @@ fun InteractiveRoadMapCanvas(
                     }
                     drawPath(
                         path = roadPath,
-                        color = Color(0xFF38BDF8).copy(alpha = 0.22f),
-                        style = Stroke(width = 5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        color = mapTeal.copy(alpha = 0.25f),
+                        style = Stroke(width = 4f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                     )
                 }
             }
 
-            // 4. Raio geodésico máximo de separação (ST_DWithin) projetado em escala métrica real
-            val leaderScreen = toScreen(leaderLocation)
-            val mpp = metersPerPixelAtLat(leaderLocation.latitude, mapZoom, density)
-            val radiusPx = ((maxSeparationDistanceKm * 1000.0) / mpp).toFloat().coerceIn(24f, w * 4f)
-            val radiusCircleColor = if (isLightBaseMap && drawnAnyTile) Color(0xFF0A8F76) else FigmaTealPrimary
-            drawCircle(
-                color = radiusCircleColor.copy(alpha = if (isLightBaseMap && drawnAnyTile) 0.08f else 0.04f),
-                radius = radiusPx,
-                center = leaderScreen
-            )
-            drawCircle(
-                color = radiusCircleColor.copy(alpha = if (isLightBaseMap && drawnAnyTile) 0.50f else 0.26f),
-                radius = radiusPx,
-                center = leaderScreen,
-                style = Stroke(
-                    width = 2.0f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 9f), 0f)
-                )
-            )
-
-            // 5. Polilinha da Rota Viária Real (OSRM / GeoJSON) com contorno escuro para contraste no mapa claro e escuro
+            // 5. Polilinha da Rota Viária Real no padrão Uber/Fintech (alto contraste, sem halo neon)
             val routePath = Path().apply {
                 val firstPt = toScreen(effectiveRoute.first())
                 moveTo(firstPt.x, firstPt.y)
@@ -603,30 +587,25 @@ fun InteractiveRoadMapCanvas(
             }
             drawPath(
                 path = routePath,
-                color = FigmaNeonCyan.copy(alpha = 0.16f),
-                style = Stroke(width = glowPulse, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = routeOutlineColor.copy(alpha = 0.88f),
+                style = Stroke(width = 9.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
             drawPath(
                 path = routePath,
-                color = Color(0xFF06152D).copy(alpha = 0.85f),
-                style = Stroke(width = 10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            )
-            drawPath(
-                path = routePath,
-                color = FigmaNeonCyan,
-                style = Stroke(width = 4.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                color = mapTeal,
+                style = Stroke(width = 5.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
 
             // Ponto discreto de Origem na rota
             val originScreen = toScreen(originCoordinates)
             drawCircle(
-                color = FigmaTealPrimary,
-                radius = 7f,
+                color = originRingColor,
+                radius = 7.5f,
                 center = originScreen
             )
             drawCircle(
-                color = Color.White,
-                radius = 3.5f,
+                color = mapTeal,
+                radius = 4.2f,
                 center = originScreen
             )
 
@@ -634,18 +613,18 @@ fun InteractiveRoadMapCanvas(
             if (intermediateStopCoordinates != null) {
                 val stopScreen = toScreen(intermediateStopCoordinates)
                 drawCircle(
-                    color = FigmaOrangeLogo.copy(alpha = 0.30f),
-                    radius = 16f,
+                    color = mapWarm.copy(alpha = 0.26f),
+                    radius = 13f,
                     center = stopScreen
                 )
                 drawCircle(
-                    color = FigmaOrangeLogo,
-                    radius = 7.5f,
+                    color = mapWarm,
+                    radius = 7f,
                     center = stopScreen
                 )
                 drawCircle(
                     color = Color.White,
-                    radius = 3.5f,
+                    radius = 3.2f,
                     center = stopScreen
                 )
             }
@@ -683,7 +662,7 @@ fun InteractiveRoadMapCanvas(
                 }
                 drawPath(
                     path = deviationPath,
-                    color = FigmaOrangeLogo.copy(alpha = 0.92f),
+                    color = mapWarm.copy(alpha = 0.92f),
                     style = Stroke(
                         width = if (realRoute != null && realRoute.size >= 2) 4.5f else 5.5f,
                         cap = StrokeCap.Round,
@@ -699,12 +678,12 @@ fun InteractiveRoadMapCanvas(
                 .forEach { alt ->
                     val altScreen = toScreen(alt.coordinates)
                     drawCircle(
-                        color = FigmaTealPrimary.copy(alpha = 0.20f),
+                        color = mapTeal.copy(alpha = 0.20f),
                         radius = 12f,
                         center = altScreen
                     )
                     drawCircle(
-                        color = FigmaTealPrimary.copy(alpha = 0.75f),
+                        color = mapTeal.copy(alpha = 0.75f),
                         radius = 5.5f,
                         center = altScreen
                     )
@@ -713,12 +692,12 @@ fun InteractiveRoadMapCanvas(
             if (meetingPointCoordinates != null) {
                 val mpScreen = toScreen(meetingPointCoordinates)
                 drawCircle(
-                    color = FigmaTealPrimary.copy(alpha = 0.25f),
+                    color = mapTeal.copy(alpha = 0.25f),
                     radius = 22f,
                     center = mpScreen
                 )
                 drawCircle(
-                    color = FigmaTealPrimary,
+                    color = mapTeal,
                     radius = 9f,
                     center = mpScreen
                 )
@@ -739,13 +718,13 @@ fun InteractiveRoadMapCanvas(
                     val dirY = -cos(azimuthRad).toFloat()
                     val perpX = -dirY
                     val perpY = dirX
-                    val tipX = pScreen.x + dirX * 30f * density
-                    val tipY = pScreen.y + dirY * 30f * density
-                    val baseLeftX = pScreen.x + dirX * 14f * density + perpX * 8f * density
-                    val baseLeftY = pScreen.y + dirY * 14f * density + perpY * 8f * density
-                    val baseRightX = pScreen.x + dirX * 14f * density - perpX * 8f * density
-                    val baseRightY = pScreen.y + dirY * 14f * density - perpY * 8f * density
-                    val coneColor = if (p.status == ParticipantStatus.SEPARATED) FigmaOrangeLogo else FigmaNeonCyan
+                    val tipX = pScreen.x + dirX * 28f * density
+                    val tipY = pScreen.y + dirY * 28f * density
+                    val baseLeftX = pScreen.x + dirX * 14f * density + perpX * 7.5f * density
+                    val baseLeftY = pScreen.y + dirY * 14f * density + perpY * 7.5f * density
+                    val baseRightX = pScreen.x + dirX * 14f * density - perpX * 7.5f * density
+                    val baseRightY = pScreen.y + dirY * 14f * density - perpY * 7.5f * density
+                    val coneColor = if (p.status == ParticipantStatus.SEPARATED) mapWarm else mapTeal
                     val conePath = Path().apply {
                         moveTo(tipX, tipY)
                         lineTo(baseLeftX, baseLeftY)
@@ -766,7 +745,8 @@ fun InteractiveRoadMapCanvas(
                 zoom = mapZoom,
                 viewportWidthPx = viewportSize.width.toFloat(),
                 viewportHeightPx = viewportSize.height.toFloat(),
-                density = density
+                density = density,
+                verticalCenterRatio = centerRatio
             )
             Box(
                 modifier = Modifier
@@ -776,14 +756,15 @@ fun InteractiveRoadMapCanvas(
                             y = (stopOffset.y - 32 * density).roundToInt()
                         )
                     }
+                    .shadow(3.dp, RoundedCornerShape(8.dp))
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF1F1209).copy(alpha = 0.92f))
-                    .border(1.dp, FigmaOrangeLogo, RoundedCornerShape(8.dp))
+                    .background(colors.surface.copy(alpha = 0.94f))
+                    .border(1.dp, colors.warmAccent, RoundedCornerShape(8.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Text(
                     text = "Parada: ${(intermediateStopName ?: "Intermediária").substringBefore(",")}",
-                    color = FigmaOrangeLogo,
+                    color = colors.warmAccent,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -799,7 +780,8 @@ fun InteractiveRoadMapCanvas(
                 zoom = mapZoom,
                 viewportWidthPx = viewportSize.width.toFloat(),
                 viewportHeightPx = viewportSize.height.toFloat(),
-                density = density
+                density = density,
+                verticalCenterRatio = centerRatio
             )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -812,14 +794,15 @@ fun InteractiveRoadMapCanvas(
             ) {
                 Box(
                     modifier = Modifier
+                        .shadow(3.dp, RoundedCornerShape(8.dp))
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF062620).copy(alpha = 0.94f))
-                        .border(1.dp, FigmaTealPrimary, RoundedCornerShape(8.dp))
+                        .background(colors.surface.copy(alpha = 0.95f))
+                        .border(1.dp, colors.accent, RoundedCornerShape(8.dp))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
                         text = selectedMeetingPointName ?: "Ponto de Reencontro",
-                        color = FigmaTealPrimary,
+                        color = colors.highlightText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -827,7 +810,7 @@ fun InteractiveRoadMapCanvas(
             }
         }
 
-        // Pino geográfico do Destino Final
+        // Pino geográfico limpo do Destino Final (padrão Uber/Fintech sem círculo neon gigante)
         if (viewportSize.width > 0 && viewportSize.height > 0) {
             val destScreen = projectToScreen(
                 point = destinationCoordinates,
@@ -836,50 +819,62 @@ fun InteractiveRoadMapCanvas(
                 zoom = mapZoom,
                 viewportWidthPx = viewportSize.width.toFloat(),
                 viewportHeightPx = viewportSize.height.toFloat(),
-                density = density
+                density = density,
+                verticalCenterRatio = centerRatio
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.offset {
-                    IntOffset(
-                        x = (destScreen.x - 17 * density).roundToInt(),
-                        y = (destScreen.y - 17 * density).roundToInt()
-                    )
-                }
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (destScreen.x - 13 * density).roundToInt(),
+                            y = (destScreen.y - 13 * density).roundToInt()
+                        )
+                    }
+                    .size(26.dp)
+                    .shadow(4.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(colors.accent)
+                    .border(2.dp, Color.White, CircleShape),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(FigmaNeonCyan.copy(alpha = 0.25f))
-                        .border(2.dp, FigmaNeonCyan, CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.LocationOn,
-                        contentDescription = "Destino",
-                        tint = FigmaNeonCyan,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-                Spacer(Modifier.width(4.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0xFF06152D).copy(alpha = 0.92f))
-                        .border(1.dp, FigmaNeonCyan.copy(alpha = 0.65f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = destinationName.ifBlank { "Destino" },
-                        color = Color.White,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Default.Flag,
+                    contentDescription = "Destino",
+                    tint = colors.onAccent,
+                    modifier = Modifier.size(14.dp)
+                )
             }
 
-            // Marcadores dos participantes ancorados nas coordenadas LatLng reais
+            val destLabelText = destinationName.ifBlank { "Destino" }
+            val maxLabelX = (viewportSize.width.toFloat() - 124f * density).coerceAtLeast(8f * density)
+            val clampedLabelX = (destScreen.x - 44f * density).coerceIn(8f * density, maxLabelX)
+            val clampedLabelY = (destScreen.y - 42f * density).coerceAtLeast(6f * density)
+            Box(
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = clampedLabelX.roundToInt(),
+                            y = clampedLabelY.roundToInt()
+                        )
+                    }
+                    .widthIn(max = 128.dp)
+                    .shadow(4.dp, RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(colors.surface.copy(alpha = 0.95f))
+                    .border(1.dp, colors.borderStrong, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = destLabelText,
+                    color = colors.textPrimary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Marcadores limpos dos veículos ancorados nas coordenadas LatLng reais
             val baseOffsets = participants.map { participant ->
                 projectToScreen(
                     point = participant.location,
@@ -888,7 +883,8 @@ fun InteractiveRoadMapCanvas(
                     zoom = mapZoom,
                     viewportWidthPx = viewportSize.width.toFloat(),
                     viewportHeightPx = viewportSize.height.toFloat(),
-                    density = density
+                    density = density,
+                    verticalCenterRatio = centerRatio
                 )
             }
             val clusterThresholdPx = 32f * density
@@ -916,11 +912,9 @@ fun InteractiveRoadMapCanvas(
                 val isFocused = focusedParticipantId == p.id
                 val hasActiveQuickAlert = p.quickStatus != null && !p.quickStatus.isArrival
                 val ringColor = when {
-                    p.hasArrivedAtDestination -> FigmaMintLogo
-                    isSeparated -> FigmaOrangeLogo
-                    hasActiveQuickAlert -> Color(0xFFFBBF24)
-                    p.role == ParticipantRole.STATIONARY_HOST -> Color(0xFF8B5CF6)
-                    else -> FigmaNeonCyan
+                    isSeparated -> colors.warmAccent
+                    hasActiveQuickAlert -> Color(0xFFF59E0B)
+                    else -> colors.accent
                 }
 
                 Row(
@@ -928,61 +922,62 @@ fun InteractiveRoadMapCanvas(
                     modifier = Modifier
                         .offset {
                             IntOffset(
-                                x = (pScreen.x - 18 * density + overlapOffsetX).roundToInt(),
-                                y = (pScreen.y - 18 * density + overlapOffsetY).roundToInt()
+                                x = (pScreen.x - 17 * density + overlapOffsetX).roundToInt(),
+                                y = (pScreen.y - 17 * density + overlapOffsetY).roundToInt()
                             )
                         }
                         .clickable { onSelectParticipant(p.id) }
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(34.dp)
+                            .shadow(4.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(Color(0xFF06152D))
+                            .background(colors.surface)
                             .border(2.2.dp, ringColor, CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = when {
-                                p.role == ParticipantRole.STATIONARY_HOST -> Icons.Default.Home
                                 p.bearingDegrees != null -> Icons.Default.Navigation
                                 else -> Icons.Default.DirectionsCar
                             },
                             contentDescription = p.displayName,
-                            tint = Color.White,
-                            modifier = if (p.role != ParticipantRole.STATIONARY_HOST && p.bearingDegrees != null) {
-                                Modifier.size(18.dp).rotate(p.bearingDegrees)
+                            tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
+                            modifier = if (p.bearingDegrees != null) {
+                                Modifier.size(17.dp).rotate(p.bearingDegrees)
                             } else {
-                                Modifier.size(19.dp)
+                                Modifier.size(18.dp)
                             }
                         )
                     }
 
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
 
                     Box(
                         modifier = Modifier
+                            .shadow(3.dp, RoundedCornerShape(8.dp))
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF06152D).copy(alpha = 0.92f))
+                            .background(colors.surface.copy(alpha = 0.94f))
                             .border(
                                 if (isFocused) 1.5.dp else 1.dp,
-                                ringColor.copy(alpha = if (isFocused) 1f else 0.8f),
+                                if (isFocused) ringColor else colors.borderStrong,
                                 RoundedCornerShape(8.dp)
                             )
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = p.displayName,
-                                color = Color.White,
-                                fontSize = 12.sp,
+                                color = colors.textPrimary,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             if (p.quickStatus != null) {
                                 Spacer(Modifier.width(5.dp))
                                 Text(
                                     text = p.quickStatus.badgeText,
-                                    color = if (p.quickStatus.isArrival) FigmaMintLogo else Color(0xFFFBBF24),
+                                    color = if (p.quickStatus.isArrival) colors.accent else Color(0xFFF59E0B),
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
@@ -992,8 +987,8 @@ fun InteractiveRoadMapCanvas(
                                 Icon(
                                     imageVector = Icons.Default.Warning,
                                     contentDescription = "Afastado",
-                                    tint = FigmaOrangeLogo,
-                                    modifier = Modifier.size(13.dp)
+                                    tint = colors.warmAccent,
+                                    modifier = Modifier.size(12.dp)
                                 )
                             }
                         }
@@ -1016,12 +1011,13 @@ fun InteractiveRoadMapCanvas(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(FigmaDarkBg.copy(alpha = 0.84f))
+                                .background(colors.surface.copy(alpha = 0.90f))
+                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(8.dp))
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "Carregando mapa...",
-                                color = FigmaNeonCyan,
+                                color = colors.highlightText,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -1030,14 +1026,14 @@ fun InteractiveRoadMapCanvas(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF1F1209).copy(alpha = 0.92f))
-                                .border(1.dp, FigmaOrangeLogo.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
+                                .background(colors.surface.copy(alpha = 0.94f))
+                                .border(1.dp, colors.warmAccent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
                                 .clickable { MapTileLoader.retryFailedTiles() }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = "Mapa offline • Tocar p/ recarregar",
-                                color = FigmaOrangeLogo,
+                                color = colors.warmAccent,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1049,22 +1045,23 @@ fun InteractiveRoadMapCanvas(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .shadow(3.dp, RoundedCornerShape(8.dp))
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF062620).copy(alpha = 0.92f))
-                            .border(1.dp, FigmaNeonCyan.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
+                            .background(colors.surface.copy(alpha = 0.94f))
+                            .border(1.dp, colors.accent.copy(alpha = 0.8f), RoundedCornerShape(8.dp))
                             .clickable { isFollowingSelf = false }
                             .padding(horizontal = 8.dp, vertical = 4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.GpsFixed,
                             contentDescription = null,
-                            tint = FigmaNeonCyan,
+                            tint = colors.accent,
                             modifier = Modifier.size(12.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "Seguindo seu veículo",
-                            color = FigmaNeonCyan,
+                            color = colors.highlightText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1074,16 +1071,16 @@ fun InteractiveRoadMapCanvas(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(FigmaDarkBg.copy(alpha = 0.72f))
+                        .background(colors.surface.copy(alpha = 0.80f))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        text = if (mapStyle == MapBaseStyle.GRID_ONLY) {
-                            "Grade Offline"
-                        } else {
-                            "${mapStyle.label} • © OpenStreetMap"
+                        text = when (mapStyle) {
+                            MapBaseStyle.GRID_ONLY -> "Grade Offline"
+                            MapBaseStyle.DETAILED_STREETS -> "${mapStyle.label} • © OpenStreetMap"
+                            else -> "${mapStyle.label} • © Esri"
                         },
-                        color = Color.White.copy(alpha = 0.78f),
+                        color = colors.textSecondary,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1095,44 +1092,48 @@ fun InteractiveRoadMapCanvas(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(end = 12.dp, bottom = 72.dp)
+                    .shadow(4.dp, RoundedCornerShape(14.dp))
                     .clip(RoundedCornerShape(14.dp))
-                    .background(FigmaDarkBg.copy(alpha = 0.88f))
-                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(14.dp)),
+                    .background(colors.surface.copy(alpha = 0.95f))
+                    .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 MapControlIconButton(
                     icon = Icons.Default.Add,
                     contentDescription = "Aproximar zoom",
+                    tint = colors.textPrimary,
                     onClick = { mapZoom = (mapZoom + 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
                 )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapControlIconButton(
                     icon = Icons.Default.Remove,
                     contentDescription = "Afastar zoom",
+                    tint = colors.textPrimary,
                     onClick = { mapZoom = (mapZoom - 0.8f).coerceIn(MIN_MAP_ZOOM, MAX_MAP_ZOOM) }
                 )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapControlIconButton(
                     icon = Icons.Default.CenterFocusStrong,
                     contentDescription = "Enquadrar rota",
+                    tint = colors.textPrimary,
                     onClick = { recenterToFullRoute() }
                 )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapControlIconButton(
                     icon = Icons.Default.Layers,
                     contentDescription = "Alternar camada do mapa (${mapStyle.label})",
-                    tint = if (mapStyle != MapBaseStyle.GRID_ONLY) FigmaTealPrimary else Color.White,
+                    tint = if (mapStyle != MapBaseStyle.GRID_ONLY) colors.accent else colors.textSecondary,
                     onClick = {
                         val styles = MapBaseStyle.entries
-                        mapStyle = styles[(mapStyle.ordinal + 1) % styles.size]
+                        manualStyleOverride = styles[(mapStyle.ordinal + 1) % styles.size]
                         MapTileLoader.retryFailedTiles()
                     }
                 )
-                HorizontalDivider(modifier = Modifier.width(24.dp), color = Color.White.copy(alpha = 0.12f))
+                HorizontalDivider(modifier = Modifier.width(24.dp), color = colors.borderSubtle)
                 MapControlIconButton(
                     icon = if (isFollowingSelf) Icons.Default.GpsFixed else Icons.Default.MyLocation,
                     contentDescription = if (isFollowingSelf) "Desativar modo seguir" else "Seguir minha localização",
-                    tint = if (isFollowingSelf) FigmaTealPrimary else FigmaNeonCyan,
+                    tint = if (isFollowingSelf) colors.accent else colors.textPrimary,
                     onClick = {
                         val self = participants.firstOrNull { it.isCurrentUser }
                         if (isFollowingSelf) {
@@ -1156,7 +1157,7 @@ fun InteractiveRoadMapCanvas(
 private fun MapControlIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
-    tint: Color = Color.White,
+    tint: Color = LetsDriveThemeTokens.colors.textPrimary,
     onClick: () -> Unit
 ) {
     Box(

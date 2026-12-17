@@ -18,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,6 +75,7 @@ fun SharedMapScreen(
     var showQuickSignalBar by remember { mutableStateOf(false) }
     var showMeetingPointModal by remember { mutableStateOf(false) }
     var selectedMeetingPointIdInModal by remember { mutableStateOf<String?>(null) }
+    val colors = LetsDriveThemeTokens.colors
 
     LaunchedEffect(trip.suggestedMeetingPoints) {
         val currentId = selectedMeetingPointIdInModal
@@ -132,17 +134,18 @@ fun SharedMapScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
+                            .shadow(4.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(FigmaDarkBg.copy(alpha = 0.88f))
-                            .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape)
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .border(1.dp, colors.borderSubtle, CircleShape)
                             .clickable { onNavigateMenu(AppScreen.HOME) },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Voltar ao Início",
-                            tint = FigmaTextWhite,
+                            tint = colors.textPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -150,41 +153,43 @@ fun SharedMapScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .shadow(4.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
-                            .background(FigmaDarkBg.copy(alpha = 0.88f))
-                            .border(1.dp, FigmaTealPrimary.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(20.dp))
                             .clickable { onNavigateMenu(AppScreen.ROOM_CREATED) }
-                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
                     ) {
                         Box(
                             modifier = Modifier
                                 .size(8.dp)
                                 .clip(CircleShape)
-                                .background(if (isSharingLocation) FigmaTealPrimary else FigmaOrangeLogo)
+                                .background(if (isSharingLocation) colors.accent else colors.warmAccent)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "${trip.inviteCode} • ${trip.maxSeparationDistanceKm}km",
-                            color = FigmaTextWhite,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = trip.inviteCode,
+                            color = colors.textPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                     }
 
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(38.dp)
+                            .shadow(4.dp, CircleShape)
                             .clip(CircleShape)
-                            .background(FigmaDarkBg.copy(alpha = 0.88f))
-                            .border(1.dp, FigmaTealPrimary.copy(alpha = 0.5f), CircleShape)
+                            .background(colors.surface.copy(alpha = 0.95f))
+                            .border(1.dp, colors.borderSubtle, CircleShape)
                             .clickable { onShareInvite() },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
                             contentDescription = "Compartilhar convite",
-                            tint = FigmaTealPrimary,
+                            tint = colors.textPrimary,
                             modifier = Modifier.size(17.dp)
                         )
                     }
@@ -192,29 +197,30 @@ fun SharedMapScreen(
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .shadow(4.dp, RoundedCornerShape(20.dp))
                             .clip(RoundedCornerShape(20.dp))
-                            .background(FigmaDarkBg.copy(alpha = 0.88f))
+                            .background(colors.surface.copy(alpha = 0.95f))
                             .border(
                                 1.dp,
-                                if (confirmedMeetingPointName != null) FigmaTealPrimary else Color.White.copy(alpha = 0.2f),
+                                if (confirmedMeetingPointName != null) colors.accent else colors.borderSubtle,
                                 RoundedCornerShape(20.dp)
                             )
                             .clickable {
                                 onRequestMeetingPoints()
                                 showMeetingPointModal = true
                             }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                            .padding(horizontal = 11.dp, vertical = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.WhereToVote,
                             contentDescription = "Propor Ponto de Reencontro",
-                            tint = FigmaTealPrimary,
+                            tint = colors.accent,
                             modifier = Modifier.size(15.dp)
                         )
                         Spacer(Modifier.width(4.dp))
                         Text(
                             text = "Reencontro",
-                            color = FigmaTextWhite,
+                            color = colors.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1
@@ -241,11 +247,11 @@ fun SharedMapScreen(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            containerColor = FigmaDarkBg.copy(alpha = 0.88f),
-                            labelColor = FigmaTextWhite,
-                            selectedContainerColor = FigmaOrangeLogo.copy(alpha = 0.28f),
-                            selectedLabelColor = FigmaOrangeLogo,
-                            selectedLeadingIconColor = FigmaOrangeLogo
+                            containerColor = colors.surface.copy(alpha = 0.95f),
+                            labelColor = colors.textPrimary,
+                            selectedContainerColor = colors.warmAccent.copy(alpha = 0.20f),
+                            selectedLabelColor = colors.warmAccent,
+                            selectedLeadingIconColor = colors.warmAccent
                         )
                     )
                 }
@@ -256,10 +262,11 @@ fun SharedMapScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp)
+                        .shadow(4.dp, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF062620).copy(alpha = 0.95f))
-                        .border(1.dp, FigmaTealPrimary, RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .background(colors.surface.copy(alpha = 0.96f))
+                        .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -270,20 +277,20 @@ fun SharedMapScreen(
                         Icon(
                             imageVector = Icons.Default.TouchApp,
                             contentDescription = null,
-                            tint = FigmaNeonCyan,
+                            tint = colors.accent,
                             modifier = Modifier.size(17.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Toque no mapa para definir o Ponto de Reencontro",
-                            color = FigmaTextWhite,
+                            color = colors.textPrimary,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Text(
                         text = "Cancelar",
-                        color = FigmaOrangeLogo,
+                        color = colors.warmAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
@@ -308,25 +315,26 @@ fun SharedMapScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp)
+                        .shadow(4.dp, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
-                        .background(FigmaDarkBg.copy(alpha = 0.92f))
-                        .border(1.dp, FigmaDangerRed.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
+                        .background(colors.surface.copy(alpha = 0.96f))
+                        .border(1.dp, colors.danger.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
                         .clickable(enabled = gpsStatus == GpsSignalStatus.PERMISSION_DENIED) {
                             onRequestLocationPermission()
                         }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.LocationOff,
                         contentDescription = null,
-                        tint = FigmaDangerRed,
+                        tint = colors.danger,
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = gpsTitle,
-                        color = FigmaTextWhite,
+                        color = colors.textPrimary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -340,9 +348,10 @@ fun SharedMapScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
+                            .shadow(4.dp, RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
-                            .background(FigmaDarkBg.copy(alpha = 0.92f))
-                            .border(1.dp, FigmaTealPrimary, RoundedCornerShape(12.dp))
+                            .background(colors.surface.copy(alpha = 0.96f))
+                            .border(1.dp, colors.accent, RoundedCornerShape(12.dp))
                             .clickable {
                                 onRequestMeetingPoints()
                                 showMeetingPointModal = true
@@ -358,13 +367,13 @@ fun SharedMapScreen(
                             Icon(
                                 imageVector = Icons.Default.WhereToVote,
                                 contentDescription = null,
-                                tint = FigmaTealPrimary,
+                                tint = colors.accent,
                                 modifier = Modifier.size(17.dp)
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "Reencontro: $confirmedMeetingPointName",
-                                color = FigmaTextWhite,
+                                color = colors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -376,22 +385,22 @@ fun SharedMapScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(FigmaTealPrimary.copy(alpha = 0.2f))
+                                    .background(colors.accentSoft)
                                     .clickable {
                                         onNavigateExternal(activeMp.coordinates, activeMp.name)
                                     }
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Navigation,
                                     contentDescription = "Navegar",
-                                    tint = FigmaNeonCyan,
+                                    tint = colors.highlightText,
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = "Ir",
-                                    color = FigmaNeonCyan,
+                                    color = colors.highlightText,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -409,9 +418,10 @@ fun SharedMapScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 8.dp)
+                        .shadow(4.dp, RoundedCornerShape(12.dp))
                         .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF062620).copy(alpha = 0.95f))
-                        .border(1.2.dp, FigmaMintLogo, RoundedCornerShape(12.dp))
+                        .background(colors.surface.copy(alpha = 0.96f))
+                        .border(1.2.dp, colors.accent, RoundedCornerShape(12.dp))
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -423,27 +433,27 @@ fun SharedMapScreen(
                         Icon(
                             imageVector = Icons.Default.CheckCircle,
                             contentDescription = null,
-                            tint = FigmaMintLogo,
+                            tint = colors.accent,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = "Todo o comboio chegou ao destino!",
-                            color = FigmaTextWhite,
+                            color = colors.textPrimary,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Button(
                         onClick = onCompleteTrip,
-                        colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
                         Text(
                             text = "Concluir",
-                            color = Color.White,
+                            color = colors.onAccent,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -456,13 +466,14 @@ fun SharedMapScreen(
             AnimatedVisibility(visible = !allArrivedAtDestination && latestGroupSignal != null) {
                 if (latestGroupSignal != null) {
                     val isArrivalSignal = latestGroupSignal.status.isArrival
-                    val accent = if (isArrivalSignal) FigmaMintLogo else Color(0xFFFBBF24)
+                    val accent = if (isArrivalSignal) colors.accent else Color(0xFFF59E0B)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
+                            .shadow(4.dp, RoundedCornerShape(12.dp))
                             .clip(RoundedCornerShape(12.dp))
-                            .background(FigmaDarkBg.copy(alpha = 0.92f))
+                            .background(colors.surface.copy(alpha = 0.96f))
                             .border(1.dp, accent.copy(alpha = 0.8f), RoundedCornerShape(12.dp))
                             .clickable { onFocusParticipant(latestGroupSignal.participantId) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -482,7 +493,7 @@ fun SharedMapScreen(
                             Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "${latestGroupSignal.participantName} • ${latestGroupSignal.status.badgeText}",
-                                color = FigmaTextWhite,
+                                color = colors.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -521,12 +532,13 @@ fun SharedMapScreen(
                         "${alert.currentDistanceKm} km"
                     }
                     Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF1F1209).copy(alpha = 0.96f)),
+                        colors = CardDefaults.cardColors(containerColor = colors.surface.copy(alpha = 0.97f)),
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 8.dp)
-                            .border(1.2.dp, FigmaOrangeLogo, RoundedCornerShape(14.dp))
+                            .shadow(5.dp, RoundedCornerShape(14.dp))
+                            .border(1.2.dp, colors.warmAccent, RoundedCornerShape(14.dp))
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(
@@ -538,20 +550,20 @@ fun SharedMapScreen(
                                     Icon(
                                         imageVector = Icons.Default.NotificationsActive,
                                         contentDescription = null,
-                                        tint = FigmaOrangeLogo,
+                                        tint = colors.warmAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = alertTitle,
-                                        color = FigmaOrangeLogo,
+                                        color = colors.warmAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
                                 Text(
                                     text = rightMetric,
-                                    color = FigmaTextWhite,
+                                    color = colors.textPrimary,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -559,7 +571,7 @@ fun SharedMapScreen(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = alertSummary,
-                                color = FigmaTextWhite,
+                                color = colors.textPrimary,
                                 fontSize = 12.sp
                             )
                             Spacer(Modifier.height(8.dp))
@@ -568,14 +580,14 @@ fun SharedMapScreen(
                                     onRequestMeetingPoints()
                                     showMeetingPointModal = true
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
                                 shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.fillMaxWidth().height(36.dp),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = "Ver Pontos de Reencontro Seguros",
-                                    color = Color.White,
+                                    color = colors.onAccent,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -586,13 +598,15 @@ fun SharedMapScreen(
             }
         }
 
-        // Bottom Sheet em 2 estágios reais: compacta por padrão para deixar o mapa visível
+        // Bottom Sheet em 2 estágios reais no padrão Uber/Fintech: compacta por padrão para priorizar o mapa
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
-                .background(FigmaDarkBg.copy(alpha = 0.96f))
+                .shadow(10.dp, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                .background(colors.surface)
+                .border(1.dp, colors.borderSubtle, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 .navigationBarsPadding()
                 .then(
                     if (isSheetExpanded) {
@@ -612,10 +626,10 @@ fun SharedMapScreen(
             ) {
                 Box(
                     modifier = Modifier
-                        .width(44.dp)
-                        .height(3.5.dp)
+                        .width(38.dp)
+                        .height(4.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(Color.White.copy(alpha = 0.55f))
+                        .background(colors.borderStrong)
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -628,8 +642,8 @@ fun SharedMapScreen(
                     Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                         Text(
                             text = trip.destinationName,
-                            color = FigmaTextWhite,
-                            fontSize = 16.sp,
+                            color = colors.textPrimary,
+                            fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -661,7 +675,7 @@ fun SharedMapScreen(
                         }.joinToString(" • ")
                         Text(
                             text = metaLine,
-                            color = FigmaTextMuted,
+                            color = colors.textSecondary,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -682,14 +696,14 @@ fun SharedMapScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         if (showQuickSignalBar || hasOwnSignal) {
-                                            Color(0xFFFBBF24).copy(alpha = 0.18f)
+                                            Color(0xFFF59E0B).copy(alpha = 0.16f)
                                         } else {
-                                            FigmaSheetBg
+                                            colors.surfaceElevated
                                         }
                                     )
                                     .border(
                                         1.dp,
-                                        if (hasOwnSignal) Color(0xFFFBBF24).copy(alpha = 0.7f) else Color.Transparent,
+                                        if (hasOwnSignal) Color(0xFFF59E0B).copy(alpha = 0.7f) else colors.borderSubtle,
                                         RoundedCornerShape(10.dp)
                                     )
                                     .clickable { showQuickSignalBar = !showQuickSignalBar }
@@ -698,13 +712,13 @@ fun SharedMapScreen(
                                 Icon(
                                     imageVector = Icons.Default.Campaign,
                                     contentDescription = "Avisar grupo",
-                                    tint = if (hasOwnSignal || showQuickSignalBar) Color(0xFFFBBF24) else FigmaTextLightGray,
+                                    tint = if (hasOwnSignal || showQuickSignalBar) Color(0xFFF59E0B) else colors.textSecondary,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
                                     text = ownQuickSignal?.shortActionLabel ?: "Avisar",
-                                    color = if (hasOwnSignal || showQuickSignalBar) Color(0xFFFBBF24) else FigmaTextWhite,
+                                    color = if (hasOwnSignal || showQuickSignalBar) Color(0xFFF59E0B) else colors.textPrimary,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -715,13 +729,13 @@ fun SharedMapScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(FigmaSheetBg)
+                                .background(colors.accentSoft)
                                 .clickable { isSheetExpanded = !isSheetExpanded }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
-                                text = if (isSheetExpanded) "Minimizar" else "Grupo",
-                                color = FigmaNeonCyan,
+                                text = if (isSheetExpanded) "Ocultar" else "Grupo",
+                                color = colors.highlightText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -729,7 +743,7 @@ fun SharedMapScreen(
                             Icon(
                                 imageVector = if (isSheetExpanded) Icons.Default.ExpandMore else Icons.Default.ExpandLess,
                                 contentDescription = null,
-                                tint = FigmaNeonCyan,
+                                tint = colors.highlightText,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -756,20 +770,20 @@ fun SharedMapScreen(
                     quickOptions.forEach { option ->
                         val isSelected = activeOwnStatus == option
                         val chipColor = when {
-                            option == ConvoyQuickStatus.ON_THE_WAY -> FigmaTealPrimary
-                            option.isArrival -> FigmaMintLogo
-                            else -> Color(0xFFFBBF24)
+                            option == ConvoyQuickStatus.ON_THE_WAY -> colors.accent
+                            option.isArrival -> colors.accent
+                            else -> Color(0xFFF59E0B)
                         }
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(
-                                    if (isSelected) chipColor.copy(alpha = 0.24f) else FigmaSheetBg
+                                    if (isSelected) chipColor.copy(alpha = 0.20f) else colors.surfaceElevated
                                 )
                                 .border(
                                     1.dp,
-                                    if (isSelected) chipColor else chipColor.copy(alpha = 0.45f),
+                                    if (isSelected) chipColor else colors.borderSubtle,
                                     RoundedCornerShape(12.dp)
                                 )
                                 .clickable {
@@ -780,7 +794,7 @@ fun SharedMapScreen(
                         ) {
                             Text(
                                 text = option.shortActionLabel,
-                                color = if (isSelected) chipColor else FigmaTextWhite,
+                                color = if (isSelected) chipColor else colors.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -812,14 +826,12 @@ fun SharedMapScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(FigmaSheetBg)
-                                .then(
-                                    if (isFocused) {
-                                        Modifier.border(1.dp, FigmaNeonCyan, RoundedCornerShape(12.dp))
-                                    } else {
-                                        Modifier
-                                    }
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(colors.surfaceElevated)
+                                .border(
+                                    1.dp,
+                                    if (isFocused) colors.accent else colors.borderSubtle,
+                                    RoundedCornerShape(14.dp)
                                 )
                                 .clickable { onFocusParticipant(p.id) }
                                 .padding(horizontal = 14.dp, vertical = 10.dp),
@@ -829,7 +841,7 @@ fun SharedMapScreen(
                             Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                 Text(
                                     text = "${p.displayName} • ${p.vehicleLabel}",
-                                    color = FigmaTextWhite,
+                                    color = colors.textPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -837,7 +849,7 @@ fun SharedMapScreen(
                                 )
                                 Text(
                                     text = p.routeNote ?: "",
-                                    color = if (isSep || isStale) FigmaOrangeLogo else FigmaTextMuted,
+                                    color = if (isSep || isStale) colors.warmAccent else colors.textSecondary,
                                     fontSize = 11.sp,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -847,13 +859,13 @@ fun SharedMapScreen(
                                 Column(horizontalAlignment = Alignment.End) {
                                     Text(
                                         text = if (p.etaMinutes == 0) "No local" else "${p.etaMinutes} min",
-                                        color = if (isSep) FigmaOrangeLogo else FigmaNeonCyan,
+                                        color = if (isSep) colors.warmAccent else colors.highlightText,
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
                                         text = freshnessLabel,
-                                        color = if (isStale) FigmaOrangeLogo else FigmaTextMuted,
+                                        color = if (isStale) colors.warmAccent else colors.textSecondary,
                                         fontSize = 10.sp,
                                         fontWeight = if (isStale) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -862,7 +874,7 @@ fun SharedMapScreen(
                                 Icon(
                                     imageVector = Icons.Default.MyLocation,
                                     contentDescription = "Focar em ${p.displayName}",
-                                    tint = if (isFocused) FigmaNeonCyan else FigmaTextMuted,
+                                    tint = if (isFocused) colors.accent else colors.textSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -884,14 +896,14 @@ fun SharedMapScreen(
                                 onNavigateExternal(trip.destinationCoordinates, trip.destinationName)
                             }
                         },
-                        border = androidx.compose.foundation.BorderStroke(1.dp, FigmaNeonCyan.copy(alpha = 0.7f)),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth().height(40.dp)
+                        border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth().height(42.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Navigation,
                             contentDescription = null,
-                            tint = FigmaNeonCyan,
+                            tint = colors.highlightText,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
@@ -901,7 +913,7 @@ fun SharedMapScreen(
                             } else {
                                 "Navegar ao Destino (Maps / Waze)"
                             },
-                            color = FigmaNeonCyan,
+                            color = colors.highlightText,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -913,15 +925,15 @@ fun SharedMapScreen(
                     ) {
                         Button(
                             onClick = onCompleteTrip,
-                            colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = colors.onAccent, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isCurrentUserHost) "Concluir" else "Concluir Parte",
-                                color = Color.White,
+                                color = colors.onAccent,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -929,15 +941,15 @@ fun SharedMapScreen(
 
                         OutlinedButton(
                             onClick = onCancelTrip,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, FigmaDangerRed.copy(alpha = 0.7f)),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.weight(1f).height(42.dp)
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.danger.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f).height(44.dp)
                         ) {
-                            Icon(Icons.Default.Cancel, contentDescription = null, tint = FigmaDangerRed, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Cancel, contentDescription = null, tint = colors.danger, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = if (isCurrentUserHost) "Cancelar" else "Sair da Sala",
-                                color = FigmaTextWhite,
+                                color = colors.textPrimary,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -953,12 +965,12 @@ fun SharedMapScreen(
                 ?: suggestions.firstOrNull()
             AlertDialog(
                 onDismissRequest = { showMeetingPointModal = false },
-                containerColor = FigmaSheetBg,
+                containerColor = colors.surface,
                 title = {
                     Column {
                         Text(
                             text = selectedMp?.name ?: "Pontos de Reencontro",
-                            color = FigmaTextWhite,
+                            color = colors.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
                         )
@@ -966,7 +978,7 @@ fun SharedMapScreen(
                             Spacer(Modifier.height(4.dp))
                             Text(
                                 text = selectedMp.categoryLabel,
-                                color = FigmaNeonCyan,
+                                color = colors.highlightText,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -977,15 +989,15 @@ fun SharedMapScreen(
                     Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                         if (isLoadingMeetingPoints) {
                             LinearProgressIndicator(
-                                color = FigmaTealPrimary,
-                                trackColor = FigmaDarkBg,
+                                color = colors.accent,
+                                trackColor = colors.surfaceElevated,
                                 modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                             )
                         }
                         if (suggestions.size > 1) {
                             Text(
                                 text = "Locais seguros à frente na rota (${suggestions.size} opções):",
-                                color = FigmaTextLightGray,
+                                color = colors.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -998,12 +1010,12 @@ fun SharedMapScreen(
                                         .padding(bottom = 6.dp)
                                         .clip(RoundedCornerShape(10.dp))
                                         .background(
-                                            if (isSelected) FigmaTealPrimary.copy(alpha = 0.22f)
-                                            else FigmaDarkBg.copy(alpha = 0.7f)
+                                            if (isSelected) colors.accentSoft
+                                            else colors.surfaceElevated
                                         )
                                         .border(
                                             1.dp,
-                                            if (isSelected) FigmaTealPrimary else Color.White.copy(alpha = 0.12f),
+                                            if (isSelected) colors.accent else colors.borderSubtle,
                                             RoundedCornerShape(10.dp)
                                         )
                                         .clickable { selectedMeetingPointIdInModal = option.id }
@@ -1014,7 +1026,7 @@ fun SharedMapScreen(
                                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                                         Text(
                                             text = option.name,
-                                            color = FigmaTextWhite,
+                                            color = colors.textPrimary,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -1022,7 +1034,7 @@ fun SharedMapScreen(
                                         )
                                         Text(
                                             text = "${option.categoryLabel} • ${option.address}",
-                                            color = FigmaTextMuted,
+                                            color = colors.textSecondary,
                                             fontSize = 10.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -1032,7 +1044,7 @@ fun SharedMapScreen(
                                         Icon(
                                             imageVector = Icons.Default.CheckCircle,
                                             contentDescription = "Selecionado",
-                                            tint = FigmaTealPrimary,
+                                            tint = colors.accent,
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -1042,11 +1054,11 @@ fun SharedMapScreen(
                         }
 
                         if (selectedMp != null) {
-                            Text(selectedMp.address, color = FigmaTextMuted, fontSize = 12.sp)
+                            Text(selectedMp.address, color = colors.textSecondary, fontSize = 12.sp)
                             Spacer(Modifier.height(8.dp))
                             Text(
                                 text = selectedMp.aiAdvisoryNote,
-                                color = FigmaTextWhite,
+                                color = colors.textPrimary,
                                 fontSize = 12.sp,
                                 lineHeight = 17.sp
                             )
@@ -1058,7 +1070,7 @@ fun SharedMapScreen(
                                 ) {
                                     Text(
                                         text = eta.participantName,
-                                        color = FigmaTextLightGray,
+                                        color = colors.textPrimary,
                                         fontSize = 12.sp,
                                         modifier = Modifier.weight(1f).padding(end = 6.dp),
                                         maxLines = 1,
@@ -1066,7 +1078,7 @@ fun SharedMapScreen(
                                     )
                                     Text(
                                         text = if (eta.etaMinutes == 0) "Já no destino" else "${eta.distanceKm} km • ${eta.etaMinutes} min",
-                                        color = FigmaTealPrimary,
+                                        color = colors.highlightText,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1075,7 +1087,7 @@ fun SharedMapScreen(
                         } else {
                             Text(
                                 text = "Buscando pontos seguros ao longo da rota...",
-                                color = FigmaTextMuted,
+                                color = colors.textSecondary,
                                 fontSize = 12.sp
                             )
                         }
@@ -1087,18 +1099,18 @@ fun SharedMapScreen(
                                 showMeetingPointModal = false
                                 onStartPickingMeetingPointOnMap()
                             },
-                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
+                            shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Icon(
                                 imageVector = Icons.Default.AddLocationAlt,
                                 contentDescription = null,
-                                tint = FigmaNeonCyan,
+                                tint = colors.highlightText,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text("Escolher Outro Local no Mapa", color = FigmaTextWhite, fontSize = 12.sp)
+                            Text("Escolher Outro Local no Mapa", color = colors.textPrimary, fontSize = 12.sp)
                         }
 
                         if (confirmedMeetingPointName != null) {
@@ -1110,7 +1122,7 @@ fun SharedMapScreen(
                                 },
                                 modifier = Modifier.align(Alignment.CenterHorizontally)
                             ) {
-                                Text("Remover Ponto Confirmado", color = FigmaDangerRed, fontSize = 12.sp)
+                                Text("Remover Ponto Confirmado", color = colors.danger, fontSize = 12.sp)
                             }
                         }
                     }
@@ -1126,33 +1138,35 @@ fun SharedMapScreen(
                                     onConfirmMeetingPointOption(selectedMp)
                                     showMeetingPointModal = false
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = FigmaTealPrimary),
+                                colors = ButtonDefaults.buttonColors(containerColor = colors.accent),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Confirmar p/ Grupo", color = Color.White, fontWeight = FontWeight.Bold)
+                                Text("Confirmar p/ Grupo", color = colors.onAccent, fontWeight = FontWeight.Bold)
                             }
                             OutlinedButton(
                                 onClick = {
                                     onNavigateExternal(selectedMp.coordinates, selectedMp.name)
                                 },
-                                border = androidx.compose.foundation.BorderStroke(1.dp, FigmaNeonCyan),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, colors.borderStrong),
+                                shape = RoundedCornerShape(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Navigation,
                                     contentDescription = null,
-                                    tint = FigmaNeonCyan,
+                                    tint = colors.highlightText,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(6.dp))
-                                Text("Navegar (Maps / Waze)", color = FigmaNeonCyan, fontWeight = FontWeight.Bold)
+                                Text("Navegar (Maps / Waze)", color = colors.highlightText, fontWeight = FontWeight.Bold)
                             }
                         } else {
                             TextButton(
                                 onClick = { showMeetingPointModal = false },
                                 modifier = Modifier.align(Alignment.End)
                             ) {
-                                Text("Fechar", color = FigmaTextMuted)
+                                Text("Fechar", color = colors.textSecondary)
                             }
                         }
                     }
