@@ -1,6 +1,9 @@
 package com.letsdrive.app.data.voice
 
+import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.letsdrive.app.data.location.AndroidLocationHolder
@@ -12,10 +15,49 @@ actual object PlatformVoiceSpeaker {
     private var isReady: Boolean = false
     private val pendingQueue = ArrayDeque<String>()
     private val inFlightUtterances = AtomicInteger(0)
+    private var activeFocusRequest: AudioFocusRequest? = null
     private val speechFilter = VoiceSpeechFilter(
         duplicateCooldownMs = 8_000L,
         maxQueuedUtterances = 2
     )
+
+    private val navigationAudioAttributes: AudioAttributes by lazy {
+        AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+    }
+
+    private fun requestAudioDuckFocus() {
+        val ctx = AndroidLocationHolder.appContext ?: return
+        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (activeFocusRequest == null) {
+            activeFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                .setAudioAttributes(navigationAudioAttributes)
+                .setAcceptsDelayedFocusGain(false)
+                .setWillPauseWhenDucked(false)
+                .setOnAudioFocusChangeListener {}
+                .build()
+        }
+        activeFocusRequest?.let { req ->
+            runCatching { audioManager.requestAudioFocus(req) }
+        }
+    }
+
+    private fun abandonAudioFocusIfIdle() {
+        if (inFlightUtterances.get() > 0) return
+        val req = activeFocusRequest ?: return
+        val ctx = AndroidLocationHolder.appContext ?: return
+        val audioManager = ctx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        runCatching { audioManager.abandonAudioFocusRequest(req) }
+    }
+
+    private fun onUtteranceFinished() {
+        val remaining = inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+        if (remaining == 0) {
+            abandonAudioFocusIfIdle()
+        }
+    }
 
     private fun ensureInitialized() {
         if (tts != null) return
@@ -30,31 +72,26 @@ actual object PlatformVoiceSpeaker {
                         engine.setLanguage(Locale.getDefault())
                     }
                     runCatching {
-                        engine.setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .build()
-                        )
+                        engine.setAudioAttributes(navigationAudioAttributes)
                     }
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {}
 
                         override fun onDone(utteranceId: String?) {
-                            inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            onUtteranceFinished()
                         }
 
                         @Deprecated("Deprecated in Java")
                         override fun onError(utteranceId: String?) {
-                            inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            onUtteranceFinished()
                         }
 
                         override fun onError(utteranceId: String?, errorCode: Int) {
-                            inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            onUtteranceFinished()
                         }
 
                         override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                            inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+                            onUtteranceFinished()
                         }
                     })
                     isReady = true
@@ -74,6 +111,7 @@ actual object PlatformVoiceSpeaker {
         if (flush) {
             inFlightUtterances.set(0)
         }
+        requestAudioDuckFocus()
         inFlightUtterances.incrementAndGet()
         val queueMode = if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val utteranceId = "lets_drive_${System.nanoTime()}"
@@ -81,7 +119,7 @@ actual object PlatformVoiceSpeaker {
             engine.speak(text, queueMode, null, utteranceId)
         }.getOrDefault(TextToSpeech.ERROR)
         if (res == TextToSpeech.ERROR) {
-            inFlightUtterances.updateAndGet { (it - 1).coerceAtLeast(0) }
+            onUtteranceFinished()
         }
     }
 
@@ -117,5 +155,6 @@ actual object PlatformVoiceSpeaker {
         inFlightUtterances.set(0)
         speechFilter.reset()
         runCatching { tts?.stop() }
+        abandonAudioFocusIfIdle()
     }
 }

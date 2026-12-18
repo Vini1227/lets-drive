@@ -62,7 +62,6 @@ import com.letsdrive.app.data.location.LiveNavigationGuidance
 import com.letsdrive.app.data.location.NavigationLaneGuidance
 import com.letsdrive.app.data.location.NavigationStep
 import com.letsdrive.app.data.location.SmoothedParticipantPose
-import com.letsdrive.app.data.voice.PlatformVoiceSpeaker
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.MeetingPointSuggestion
 import com.letsdrive.app.model.Participant
@@ -74,6 +73,7 @@ import com.mapbox.api.directions.v5.DirectionsCriteria
 import com.mapbox.api.directions.v5.models.BannerComponents
 import com.mapbox.api.directions.v5.models.RouteOptions
 import com.mapbox.api.directions.v5.models.VoiceInstructions
+import com.mapbox.bindgen.Expected
 import com.mapbox.common.MapboxOptions
 import com.mapbox.common.location.Location as MapboxLocation
 import com.mapbox.geojson.Point
@@ -117,6 +117,7 @@ import com.mapbox.navigation.core.trip.session.LocationObserver
 import com.mapbox.navigation.core.trip.session.RouteProgressObserver
 import com.mapbox.navigation.core.trip.session.VoiceInstructionsObserver
 import com.mapbox.navigation.tripdata.speedlimit.api.MapboxSpeedInfoApi
+import com.mapbox.navigation.ui.base.util.MapboxNavigationConsumer
 import com.mapbox.navigation.ui.maps.camera.NavigationCamera
 import com.mapbox.navigation.ui.maps.camera.data.MapboxNavigationViewportDataSource
 import com.mapbox.navigation.ui.maps.camera.lifecycle.NavigationBasicGesturesHandler
@@ -130,6 +131,12 @@ import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineApi
 import com.mapbox.navigation.ui.maps.route.line.api.MapboxRouteLineView
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineApiOptions
 import com.mapbox.navigation.ui.maps.route.line.model.MapboxRouteLineViewOptions
+import com.mapbox.navigation.voice.api.MapboxSpeechApi
+import com.mapbox.navigation.voice.api.MapboxVoiceInstructionsPlayer
+import com.mapbox.navigation.voice.model.SpeechAnnouncement
+import com.mapbox.navigation.voice.model.SpeechError
+import com.mapbox.navigation.voice.model.SpeechValue
+import com.mapbox.navigation.voice.model.SpeechVolume
 import kotlin.math.roundToInt
 
 private enum class MapboxVectorLayerStyle(
@@ -275,6 +282,20 @@ actual fun NativeVectorMapView(
         DistanceFormatterOptions.Builder(context)
             .unitType(UnitType.METRIC)
             .build()
+    }
+    val speechApi = remember(context.applicationContext) {
+        MapboxSpeechApi(context.applicationContext, "pt-BR")
+    }
+    val voiceInstructionsPlayer = remember(context.applicationContext) {
+        MapboxVoiceInstructionsPlayer(context.applicationContext, "pt-BR")
+    }
+
+    LaunchedEffect(isVoiceGuidanceEnabled, isNavigating) {
+        voiceInstructionsPlayer.volume(SpeechVolume(if (isVoiceGuidanceEnabled) 1.0f else 0.0f))
+        if (!isVoiceGuidanceEnabled || !isNavigating) {
+            speechApi.cancel()
+            voiceInstructionsPlayer.clear()
+        }
     }
 
     val polylineManager = remember(mapView) {
@@ -503,12 +524,30 @@ actual fun NativeVectorMapView(
             }
         }
 
+        val voiceInstructionsPlayerCallback = MapboxNavigationConsumer<SpeechAnnouncement> { value ->
+            speechApi.clean(value)
+        }
+
+        val speechCallback = MapboxNavigationConsumer<Expected<SpeechError, SpeechValue>> { expected ->
+            expected.fold(
+                { error ->
+                    if (currentIsNavigating && currentIsVoiceEnabled) {
+                        voiceInstructionsPlayer.play(error.fallback, voiceInstructionsPlayerCallback)
+                    }
+                },
+                { value ->
+                    if (currentIsNavigating && currentIsVoiceEnabled) {
+                        voiceInstructionsPlayer.play(value.announcement, voiceInstructionsPlayerCallback)
+                    } else {
+                        speechApi.clean(value.announcement)
+                    }
+                }
+            )
+        }
+
         val voiceObserver = VoiceInstructionsObserver { voiceInstructions: VoiceInstructions ->
             if (currentIsNavigating && currentIsVoiceEnabled) {
-                val announcement = voiceInstructions.announcement()
-                if (!announcement.isNullOrBlank()) {
-                    PlatformVoiceSpeaker.speak(announcement, flush = false)
-                }
+                speechApi.generate(voiceInstructions, speechCallback)
             }
         }
 
@@ -543,6 +582,9 @@ actual fun NativeVectorMapView(
             navigationCamera.unregisterNavigationCameraStateChangeObserver(camStateObserver)
             mapView.camera.removeCameraAnimationsLifecycleListener(gesturesHandler)
             MapboxNavigationApp.unregisterObserver(navObserver)
+            speechApi.cancel()
+            voiceInstructionsPlayer.clear()
+            voiceInstructionsPlayer.shutdown()
             routeLineApi.cancel()
             routeLineView.cancel()
         }

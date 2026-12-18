@@ -97,6 +97,7 @@ kotlin {
             implementation(libs.mapbox.navigation.core)
             implementation(libs.mapbox.navigation.ui.maps)
             implementation(libs.mapbox.navigation.tripdata)
+            implementation(libs.mapbox.navigation.voice)
             implementation(libs.play.services.location)
         }
         iosMain.dependencies {
@@ -154,8 +155,8 @@ android {
         applicationId = "com.letsdrive.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 13
-        versionName = "1.5.2"
+        versionCode = 14
+        versionName = "1.5.3"
         if (!project.hasProperty("includeEmulatorAbis")) {
             ndk {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a")
