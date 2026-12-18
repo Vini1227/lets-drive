@@ -161,6 +161,7 @@ class TripStateHolder(
     private var activeNavGeometry: List<LatLng> = emptyList()
     private var activeNavSteps: List<NavigationStep> = emptyList()
     private var lastNavRerouteMark: TimeMark? = null
+    private var navStartedMark: TimeMark? = null
     private val snapshotSyncMutex = Mutex()
     private val voiceCoordinator = NavigationVoiceCoordinator()
     private val pendingUploadLocation = MutableStateFlow<UploadLocationPayload?>(null)
@@ -2864,6 +2865,7 @@ class TripStateHolder(
         activeNavGeometry = initialGeom
         activeNavSteps = initialSteps
         lastNavRerouteMark = null
+        navStartedMark = TimeSource.Monotonic.markNow()
 
         val initialGuidance = InAppNavigationEngine.evaluateGuidance(
             userLocation = userLoc,
@@ -2875,11 +2877,11 @@ class TripStateHolder(
         )
 
         if (state.isVoiceGuidanceEnabled) {
-            val startSpeech = voiceCoordinator.onNavigationStarted(
+            voiceCoordinator.onNavigationStarted(
                 targetLabel = resolvedLabel,
                 firstInstruction = initialGuidance.currentStep.instruction
             )
-            PlatformVoiceSpeaker.speak(startSpeech, flush = true)
+            PlatformVoiceSpeaker.speak("Iniciando navegação para $resolvedLabel.", flush = false)
         } else {
             voiceCoordinator.reset()
         }
@@ -2904,6 +2906,7 @@ class TripStateHolder(
         activeNavGeometry = emptyList()
         activeNavSteps = emptyList()
         lastNavRerouteMark = null
+        navStartedMark = null
         voiceCoordinator.reset()
         PlatformVoiceSpeaker.stop()
         _uiState.update {
@@ -2944,9 +2947,10 @@ class TripStateHolder(
             steps = activeNavSteps
         )
 
-        if (state.isVoiceGuidanceEnabled) {
+        val navElapsedMs = navStartedMark?.elapsedNow()?.inWholeMilliseconds ?: Long.MAX_VALUE
+        if (state.isVoiceGuidanceEnabled && !state.isSimulatingSeparation && navElapsedMs >= 4_000L) {
             voiceCoordinator.evaluateGuidanceSpeech(guidance, targetLabel)?.let { speech ->
-                PlatformVoiceSpeaker.speak(speech, flush = true)
+                PlatformVoiceSpeaker.speak(speech, flush = false)
             }
         }
 

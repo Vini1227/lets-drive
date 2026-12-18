@@ -197,6 +197,9 @@ actual fun NativeVectorMapView(
     var cameraState by remember { mutableStateOf(NavigationCameraState.IDLE) }
     var liveSpeedKmh by remember { mutableIntStateOf(0) }
     var speedLimitKmh by remember { mutableStateOf<Int?>(null) }
+    var latestRealGpsCoords by remember { mutableStateOf<LatLng?>(null) }
+    var lastLoadedTargetKey by remember { mutableStateOf<String?>(null) }
+    var lastRequestedInNavMode by remember { mutableStateOf(false) }
 
     val currentParticipants by rememberUpdatedState(participants)
     val currentOrigin by rememberUpdatedState(originCoordinates)
@@ -285,7 +288,6 @@ actual fun NativeVectorMapView(
     }
 
     var attachedNavigation by remember { mutableStateOf<MapboxNavigation?>(null) }
-    var lastRequestedRouteKey by remember { mutableStateOf<String?>(null) }
 
     fun applyViewportPadding(isControlsVisible: Boolean) {
         viewportDataSource.followingPadding = EdgeInsets(
@@ -415,6 +417,7 @@ actual fun NativeVectorMapView(
 
             override fun onNewLocationMatcherResult(locationMatcherResult: LocationMatcherResult) {
                 val enhanced: MapboxLocation = locationMatcherResult.enhancedLocation
+                latestRealGpsCoords = LatLng(enhanced.latitude, enhanced.longitude)
                 navigationLocationProvider.changePosition(
                     location = enhanced,
                     keyPoints = locationMatcherResult.keyPoints
@@ -504,7 +507,7 @@ actual fun NativeVectorMapView(
             if (currentIsNavigating && currentIsVoiceEnabled) {
                 val announcement = voiceInstructions.announcement()
                 if (!announcement.isNullOrBlank()) {
-                    PlatformVoiceSpeaker.speak(announcement, flush = true)
+                    PlatformVoiceSpeaker.speak(announcement, flush = false)
                 }
             }
         }
@@ -555,19 +558,13 @@ actual fun NativeVectorMapView(
         }
     }
 
-    // Solicita rota oficial Mapbox v3 com trânsito, faixas e instruções em pt-BR
+    // Solicita rota oficial Mapbox v3 apenas quando o destino muda ou entra em navegação (sem resetar durante o trajeto ou Demo)
     val activeTargetCoords = if (currentIsNavigating && currentMeetingPoint != null) {
         currentMeetingPoint ?: destinationCoordinates
     } else {
         destinationCoordinates
     }
-    val routeRequestOrigin = selfParticipant?.location ?: originCoordinates
-    val routeRequestKey = buildString {
-        append(((routeRequestOrigin.latitude * 500.0).roundToInt()))
-        append(',')
-        append(((routeRequestOrigin.longitude * 500.0).roundToInt()))
-        append("->")
-        append(if (isNavigating && intermediateStopCoordinates == null) "nav:" else "view:")
+    val routeTargetKey = buildString {
         if (intermediateStopCoordinates != null && activeTargetCoords == destinationCoordinates) {
             append(((intermediateStopCoordinates.latitude * 1000.0).roundToInt()))
             append(',')
@@ -579,15 +576,17 @@ actual fun NativeVectorMapView(
         append(((activeTargetCoords.longitude * 1000.0).roundToInt()))
     }
 
-    LaunchedEffect(attachedNavigation, routeRequestKey, isNavigating) {
+    LaunchedEffect(attachedNavigation, routeTargetKey, isNavigating) {
         val nav = attachedNavigation ?: return@LaunchedEffect
-        if (!isNavigating && lastRequestedRouteKey != null && lastRequestedRouteKey!!.endsWith(routeRequestKey.substringAfter("->"))) {
+        if (lastLoadedTargetKey == routeTargetKey && hasNativeRouteLine && (!isNavigating || lastRequestedInNavMode)) {
             return@LaunchedEffect
         }
-        lastRequestedRouteKey = routeRequestKey
+        lastLoadedTargetKey = routeTargetKey
+        lastRequestedInNavMode = isNavigating
 
+        val routeOrigin = latestRealGpsCoords ?: originCoordinates
         val waypoints = buildList {
-            add(Point.fromLngLat(routeRequestOrigin.longitude, routeRequestOrigin.latitude))
+            add(Point.fromLngLat(routeOrigin.longitude, routeOrigin.latitude))
             if (intermediateStopCoordinates != null && activeTargetCoords == destinationCoordinates) {
                 add(Point.fromLngLat(intermediateStopCoordinates.longitude, intermediateStopCoordinates.latitude))
             }

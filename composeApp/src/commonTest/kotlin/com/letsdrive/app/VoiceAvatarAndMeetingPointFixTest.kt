@@ -6,6 +6,7 @@ import com.letsdrive.app.data.location.ManeuverDirection
 import com.letsdrive.app.data.location.NavigationStep
 import com.letsdrive.app.data.location.RouteSearchService
 import com.letsdrive.app.data.voice.NavigationVoiceCoordinator
+import com.letsdrive.app.data.voice.VoiceSpeechFilter
 import com.letsdrive.app.domain.SeparationDetector
 import com.letsdrive.app.model.LatLng
 import com.letsdrive.app.model.ParticipantRole
@@ -220,5 +221,29 @@ class VoiceAvatarAndMeetingPointFixTest {
         assertEquals("Agora", InAppNavigationEngine.formatDistancePtBr(15.0))
         assertEquals("220 m", InAppNavigationEngine.formatDistancePtBr(218.0))
         assertEquals("1,4 km", InAppNavigationEngine.formatDistancePtBr(1420.0))
+    }
+
+    @Test
+    fun voiceSpeechFilterSuppressesDuplicatesAndCapsQueueWithoutCuttingOff() {
+        val filter = VoiceSpeechFilter(duplicateCooldownMs = 8_000L, maxQueuedUtterances = 2)
+
+        assertTrue(filter.shouldAccept("Vire à direita em Rua Paraná.", nowMs = 1_000L, currentQueueDepth = 0))
+        assertFalse(filter.shouldAccept("vire à direita em rua paraná", nowMs = 4_000L, currentQueueDepth = 1))
+        assertTrue(filter.shouldAccept("Vire à direita em Rua Paraná.", nowMs = 9_500L, currentQueueDepth = 0))
+
+        assertTrue(filter.shouldAccept("Em 200 metros, vire à esquerda.", nowMs = 10_000L, currentQueueDepth = 1))
+        assertFalse(filter.shouldAccept("Siga em frente por 1 quilômetro.", nowMs = 10_500L, currentQueueDepth = 2))
+
+        assertTrue(
+            filter.shouldAccept(
+                "Voz do Let's Drive ativada.",
+                nowMs = 10_600L,
+                currentQueueDepth = 2,
+                forceInterrupt = true
+            )
+        )
+
+        filter.reset()
+        assertTrue(filter.shouldAccept("Voz do Let's Drive ativada.", nowMs = 10_700L, currentQueueDepth = 0))
     }
 }
