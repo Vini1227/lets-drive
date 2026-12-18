@@ -521,6 +521,7 @@ fun JoinCodeScreen(
 ) {
     val colors = LetsDriveThemeTokens.colors
     var tripCode by remember { mutableStateOf("") }
+    var selectedRole by remember { mutableStateOf(ParticipantRole.MOVING_VEHICLE) }
     var showInviteHelperDialog by remember { mutableStateOf(false) }
     var pastedInviteInput by remember { mutableStateOf("") }
     var scanFeedback by remember { mutableStateOf<String?>(null) }
@@ -665,14 +666,73 @@ fun JoinCodeScreen(
                     }
                 }
 
+                Spacer(Modifier.height(16.dp))
+
+                Text(
+                    text = "Como você vai entrar?",
+                    color = colors.textPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.inputBg)
+                        .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf(
+                        Triple(ParticipantRole.MOVING_VEHICLE, "Motorista", Icons.Default.DirectionsCar),
+                        Triple(ParticipantRole.STATIONARY_HOST, "Acompanhante", Icons.Default.Visibility)
+                    ).forEach { (roleOption, label, icon) ->
+                        val isSelected = selectedRole == roleOption
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (isSelected) colors.accent else Color.Transparent)
+                                .clickable { selectedRole = roleOption },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) colors.onAccent else colors.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                color = if (isSelected) colors.onAccent else colors.textSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+                if (selectedRole == ParticipantRole.STATIONARY_HOST) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Só acompanha o comboio ao vivo no mapa, sem rota própria ou alertas.",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp
+                    )
+                }
+
                 Spacer(Modifier.height(20.dp))
 
                 LetsDrivePrimaryButton(
-                    text = "Entrar na Viagem",
+                    text = if (selectedRole == ParticipantRole.STATIONARY_HOST) "Acompanhar Viagem" else "Entrar na Viagem",
                     isLoading = isLoading,
                     loadingText = "Entrando...",
                     enabled = !isLoading,
-                    onClick = { onJoinTrip(tripCode, ParticipantRole.MOVING_VEHICLE) }
+                    onClick = { onJoinTrip(tripCode, selectedRole) }
                 )
 
                 Spacer(Modifier.height(12.dp))
@@ -687,7 +747,7 @@ fun JoinCodeScreen(
                             onCodeDetected = { detected ->
                                 tripCode = detected
                                 scanFeedback = "Código $detected lido com sucesso!"
-                                onJoinTrip(detected, ParticipantRole.MOVING_VEHICLE)
+                                onJoinTrip(detected, selectedRole)
                             },
                             onFallbackNeeded = {
                                 pastedInviteInput = clipboardManager.getText()?.text.orEmpty()
@@ -768,7 +828,7 @@ fun JoinCodeScreen(
                             tripCode = codeToUse
                             scanFeedback = "Convite aplicado: $codeToUse"
                             showInviteHelperDialog = false
-                            onJoinTrip(codeToUse, ParticipantRole.MOVING_VEHICLE)
+                            onJoinTrip(codeToUse, selectedRole)
                         }
                     },
                     shape = RoundedCornerShape(12.dp),

@@ -1087,8 +1087,9 @@ fun InteractiveRoadMapCanvas(
                 }
             }
 
-            // Marcadores limpos dos veículos ancorados nas coordenadas suavizadas 60 FPS
-            val baseOffsets = participants.map { participant ->
+            // Marcadores limpos dos veículos ancorados nas coordenadas suavizadas 60 FPS (acompanhantes não poluem o mapa)
+            val mapParticipants = participants.filter { it.role != ParticipantRole.STATIONARY_HOST }
+            val baseOffsets = mapParticipants.map { participant ->
                 val pLoc = smoothedPoses[participant.id]?.location ?: participant.location
                 projectToScreen(
                     point = pLoc,
@@ -1103,7 +1104,7 @@ fun InteractiveRoadMapCanvas(
             }
             val clusterThresholdPx = 32f * density
             val rightReservePx = if (showMapControls) 64f * density else 12f * density
-            participants.forEachIndexed { index, p ->
+            mapParticipants.forEachIndexed { index, p ->
                 val pScreen = baseOffsets[index]
                 var clusterRank = 0
                 for (prevIdx in 0 until index) {

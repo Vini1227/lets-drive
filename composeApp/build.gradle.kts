@@ -155,8 +155,8 @@ android {
         applicationId = "com.letsdrive.app"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 16
-        versionName = "1.5.5"
+        versionCode = 17
+        versionName = "1.5.6"
         if (!project.hasProperty("includeEmulatorAbis")) {
             ndk {
                 abiFilters += listOf("arm64-v8a", "armeabi-v7a")

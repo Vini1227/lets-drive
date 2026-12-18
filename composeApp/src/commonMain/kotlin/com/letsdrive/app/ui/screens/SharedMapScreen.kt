@@ -562,12 +562,13 @@ fun SharedMapScreen(
                         }
                     }
 
+                    val isSpectatorMode = selfParticipant?.role == ParticipantRole.STATIONARY_HOST
                     val ownQuickSignal = selfParticipant?.quickStatus?.takeIf { it != ConvoyQuickStatus.ON_THE_WAY }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (selfParticipant?.role != ParticipantRole.STATIONARY_HOST) {
+                        if (!isSpectatorMode) {
                             val hasOwnSignal = ownQuickSignal != null
                             Box(
                                 modifier = Modifier
@@ -597,7 +598,31 @@ fun SharedMapScreen(
                             }
                         }
 
-                        if (!isNavigating) {
+                        if (isSpectatorMode) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .clip(RoundedCornerShape(19.dp))
+                                    .background(colors.accentSoft)
+                                    .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(19.dp))
+                                    .padding(horizontal = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Visibility,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    text = "Acompanhando",
+                                    color = colors.highlightText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else if (!isNavigating) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -717,12 +742,16 @@ fun SharedMapScreen(
                         val isFocused = focusedParticipantId == p.id
                         val isStale = p.lastUpdatedSecondsAgo > 30 &&
                             p.role != ParticipantRole.STATIONARY_HOST
-                        val shortVehicle = p.vehicleLabel.substringBefore("•").trim().ifBlank { "No grupo" }
+                        val shortVehicle = if (p.role == ParticipantRole.STATIONARY_HOST) {
+                            "Acompanhante"
+                        } else {
+                            p.vehicleLabel.substringBefore("•").trim().ifBlank { "No grupo" }
+                        }
                         val subStatus = when {
+                            p.role == ParticipantRole.STATIONARY_HOST -> "Acompanhando ao vivo"
                             isStale -> "Sem sinal há ${(p.lastUpdatedSecondsAgo / 60).coerceAtLeast(1)} min"
                             p.quickStatus != null && p.quickStatus != ConvoyQuickStatus.ON_THE_WAY -> p.quickStatus.badgeText
                             isSep -> "A ${p.distanceFromLeaderKm} km do grupo"
-                            p.role == ParticipantRole.STATIONARY_HOST -> "Aguardando no destino"
                             p.hasArrivedAtDestination -> "Chegou ao destino"
                             p.hasArrivedAtMeetingPoint -> "No ponto de reencontro"
                             else -> "Em rota"
@@ -746,6 +775,7 @@ fun SharedMapScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             val participantAvatar = VehicleCatalog.detectAvatarType(p.vehicleLabel)
+                            val isParticipantSpectator = p.role == ParticipantRole.STATIONARY_HOST
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -754,12 +784,13 @@ fun SharedMapScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = when (participantAvatar) {
-                                        TransportAvatarType.PERSON -> Icons.Default.Person
-                                        TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
-                                        TransportAvatarType.CAR -> Icons.Default.DirectionsCar
+                                    imageVector = when {
+                                        isParticipantSpectator -> Icons.Default.Visibility
+                                        participantAvatar == TransportAvatarType.PERSON -> Icons.Default.Person
+                                        participantAvatar == TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
+                                        else -> Icons.Default.DirectionsCar
                                     },
-                                    contentDescription = participantAvatar.label,
+                                    contentDescription = if (isParticipantSpectator) "Acompanhante" else participantAvatar.label,
                                     tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )

@@ -325,7 +325,7 @@ object SeparationDetector {
         }
 
         val userRoleLabel = when (userRole) {
-            ParticipantRole.STATIONARY_HOST -> "No destino • Aguardando grupo"
+            ParticipantRole.STATIONARY_HOST -> "Acompanhando ao vivo"
             ParticipantRole.WALKING_TRANSIT -> "$userVehicleName • Em deslocamento"
             ParticipantRole.MOVING_VEHICLE -> "$userVehicleName • Em movimento"
         }

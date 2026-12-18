@@ -376,11 +376,16 @@ actual fun NativeVectorMapView(
         }
     }
 
-    // Configura setinha nativa C++ em 60/120 FPS (estilo Waze/Google Maps) para o usuário atual;
-    // colegas continuam exibindo seus ícones reais de Carro | Moto | Pessoa.
+    // Configura setinha nativa C++ em 60/120 FPS (estilo Waze/Google Maps) para motoristas;
+    // modo Acompanhante não exibe setinha nem rota pessoal na pista.
     val selfParticipant = participants.firstOrNull { it.isCurrentUser }
+    val isSelfSpectator = selfParticipant?.role == com.letsdrive.app.model.ParticipantRole.STATIONARY_HOST
     val isSelfSeparated = selfParticipant?.status == ParticipantStatus.SEPARATED
-    LaunchedEffect(isSelfSeparated, activeStyle) {
+    LaunchedEffect(isSelfSeparated, isSelfSpectator, activeStyle) {
+        if (isSelfSpectator) {
+            mapView.location.enabled = false
+            return@LaunchedEffect
+        }
         val darkUi = !activeStyle.isLight
         val puckKey = "self_arrow_puck_${isSelfSeparated}_$darkUi"
         val selfBmp = bitmapCache.getOrPut(puckKey) {
@@ -617,7 +622,7 @@ actual fun NativeVectorMapView(
         append(((activeTargetCoords.longitude * 1000.0).roundToInt()))
     }
 
-    LaunchedEffect(attachedNavigation, routeTargetKey, isNavigating) {
+    LaunchedEffect(attachedNavigation, routeTargetKey, isNavigating, isSelfSpectator) {
         val nav = attachedNavigation ?: return@LaunchedEffect
         if (lastLoadedTargetKey == routeTargetKey && hasNativeRouteLine && (!isNavigating || lastRequestedInNavMode)) {
             return@LaunchedEffect
@@ -625,7 +630,7 @@ actual fun NativeVectorMapView(
         lastLoadedTargetKey = routeTargetKey
         lastRequestedInNavMode = isNavigating
 
-        val routeOrigin = latestRealGpsCoords ?: originCoordinates
+        val routeOrigin = if (isSelfSpectator) originCoordinates else (latestRealGpsCoords ?: originCoordinates)
         val waypoints = buildList {
             add(Point.fromLngLat(routeOrigin.longitude, routeOrigin.latitude))
             if (intermediateStopCoordinates != null && activeTargetCoords == destinationCoordinates) {
@@ -898,7 +903,9 @@ actual fun NativeVectorMapView(
 
     // Marcadores dos colegas (o veículo do usuário atual usa LocationPuck2D nativo C++ a 60/120 FPS)
     LaunchedEffect(participants, focusedParticipantId, activeStyle) {
-        val remotePeers = participants.filter { !it.isCurrentUser }
+        val remotePeers = participants.filter {
+            !it.isCurrentUser && it.role != com.letsdrive.app.model.ParticipantRole.STATIONARY_HOST
+        }
         val activeIds = remotePeers.map { it.id }.toSet()
         val staleIds = participantAnnotationById.keys.filter { it !in activeIds }
         staleIds.forEach { oldId ->
