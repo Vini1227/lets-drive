@@ -1151,17 +1151,29 @@ fun InteractiveRoadMapCanvas(
                         .clickable { onSelectParticipant(p.id) },
                     contentAlignment = Alignment.Center
                 ) {
-                    val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
-                    Icon(
-                        imageVector = when (avatarType) {
-                            TransportAvatarType.PERSON -> Icons.Default.Person
-                            TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
-                            TransportAvatarType.CAR -> Icons.Default.DirectionsCar
-                        },
-                        contentDescription = p.displayName,
-                        tint = if (p.isCurrentUser) colors.accent else colors.textPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    if (p.isCurrentUser) {
+                        val selfBearing = smoothedPoses[p.id]?.bearingDegrees ?: p.bearingDegrees ?: 0f
+                        Icon(
+                            imageVector = Icons.Default.Navigation,
+                            contentDescription = p.displayName,
+                            tint = colors.accent,
+                            modifier = Modifier
+                                .size(19.dp)
+                                .rotate(selfBearing)
+                        )
+                    } else {
+                        val avatarType = VehicleCatalog.detectAvatarType(p.vehicleLabel)
+                        Icon(
+                            imageVector = when (avatarType) {
+                                TransportAvatarType.PERSON -> Icons.Default.Person
+                                TransportAvatarType.MOTORCYCLE -> Icons.Default.TwoWheeler
+                                TransportAvatarType.CAR -> Icons.Default.DirectionsCar
+                            },
+                            contentDescription = p.displayName,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 // Badge do participante posicionado abaixo do ícone e protegido contra corte lateral/botões da direita

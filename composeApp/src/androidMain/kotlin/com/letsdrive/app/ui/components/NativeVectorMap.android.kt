@@ -376,17 +376,16 @@ actual fun NativeVectorMapView(
         }
     }
 
-    // Configura puck nativo C++ em 60/120 FPS com ícone Carro | Moto | Pessoa do usuário atual
+    // Configura setinha nativa C++ em 60/120 FPS (estilo Waze/Google Maps) para o usuário atual;
+    // colegas continuam exibindo seus ícones reais de Carro | Moto | Pessoa.
     val selfParticipant = participants.firstOrNull { it.isCurrentUser }
-    val selfAvatarType = VehicleCatalog.detectAvatarType(selfParticipant?.vehicleLabel.orEmpty())
     val isSelfSeparated = selfParticipant?.status == ParticipantStatus.SEPARATED
-    LaunchedEffect(selfAvatarType, isSelfSeparated, activeStyle) {
+    LaunchedEffect(isSelfSeparated, activeStyle) {
         val darkUi = !activeStyle.isLight
-        val puckKey = "self_puck_${selfAvatarType.name}_${isSelfSeparated}_$darkUi"
+        val puckKey = "self_arrow_puck_${isSelfSeparated}_$darkUi"
         val selfBmp = bitmapCache.getOrPut(puckKey) {
             createNativeSelfPuckBitmap(
                 density = density,
-                avatarType = selfAvatarType,
                 isSeparated = isSelfSeparated,
                 isDarkSurface = darkUi
             )
@@ -1264,59 +1263,61 @@ private fun createDotBitmap(
 
 private fun createNativeSelfPuckBitmap(
     density: Float,
-    avatarType: TransportAvatarType,
     isSeparated: Boolean,
     isDarkSurface: Boolean
 ): Bitmap {
-    // Aponta para o Norte (cima) para o motor C++ do Mapbox girar conforme o rumo (PuckBearing.COURSE)
+    // Setinha de navegação apontando para o Norte (0° para rotação via PuckBearing.COURSE)
     val px = (52f * density).toInt().coerceAtLeast(52)
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
     val cx = px / 2f
-    val cy = px / 2f + 3f * density
+    val cy = px / 2f
 
     val accentColor = if (isSeparated) AndroidColor.parseColor("#FF8A2B") else AndroidColor.parseColor("#10CEAB")
 
-    // Halo externo suave + seta direcional frontal
+    // Halo externo suave
     val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = accentColor
-        alpha = 60
-        style = Paint.Style.STROKE
-        strokeWidth = 3f * density
-    }
-    canvas.drawCircle(cx, cy, 18.5f * density, haloPaint)
-
-    val arrowPath = AndroidPath().apply {
-        moveTo(cx, cy - 26.5f * density)
-        lineTo(cx + 6.5f * density, cy - 17f * density)
-        lineTo(cx - 6.5f * density, cy - 17f * density)
-        close()
-    }
-    val arrowStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = 2f * density
-    }
-    canvas.drawPath(arrowPath, arrowStroke)
-    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = accentColor
+        alpha = 50
         style = Paint.Style.FILL
     }
-    canvas.drawPath(arrowPath, arrowPaint)
+    canvas.drawCircle(cx, cy, 21f * density, haloPaint)
 
-    // Puck circular central com ícone do veículo/pessoa
+    // Base circular nítida da setinha
     val puckBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = if (isDarkSurface) AndroidColor.parseColor("#14181F") else AndroidColor.WHITE
     }
-    canvas.drawCircle(cx, cy, 15.5f * density, puckBg)
+    canvas.drawCircle(cx, cy, 16.5f * density, puckBg)
     val puckBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 2.6f * density
         color = accentColor
     }
-    canvas.drawCircle(cx, cy, 15.5f * density, puckBorder)
+    canvas.drawCircle(cx, cy, 16.5f * density, puckBorder)
 
-    drawTransportAvatarGlyph(canvas, cx, cy, density, avatarType, accentColor)
+    // Chevron / setinha de navegação estilo Google Maps / Waze
+    val chevronPath = AndroidPath().apply {
+        moveTo(cx, cy - 10f * density)
+        lineTo(cx + 8f * density, cy + 7.5f * density)
+        lineTo(cx, cy + 3.5f * density)
+        lineTo(cx - 8f * density, cy + 7.5f * density)
+        close()
+    }
+    val chevronHighlight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = AndroidColor.WHITE
+        alpha = if (isDarkSurface) 220 else 0
+        style = Paint.Style.STROKE
+        strokeWidth = 1.4f * density
+        strokeJoin = Paint.Join.ROUND
+    }
+    if (isDarkSurface) {
+        canvas.drawPath(chevronPath, chevronHighlight)
+    }
+    val chevronFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = accentColor
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(chevronPath, chevronFill)
     return bmp
 }
 
