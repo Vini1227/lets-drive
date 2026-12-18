@@ -1208,23 +1208,41 @@ fun ConfirmRouteScreen(
                                     .fillMaxWidth()
                                     .heightIn(min = 52.dp)
                                     .clickable {
-                                        routeSearchService.registerKnownPlace(suggestion.fullAddress, suggestion.coordinates)
-                                        when (activeSearchTarget) {
-                                            "origin" -> {
-                                                origin = suggestion.fullAddress
-                                                selectedOriginCoords = suggestion.coordinates
-                                            }
-                                            "stop" -> {
-                                                extraStop = suggestion.fullAddress
-                                                selectedStopCoords = suggestion.coordinates
-                                            }
-                                            else -> {
-                                                destination = suggestion.fullAddress
-                                                selectedDestCoords = suggestion.coordinates
-                                            }
+                                        val targetField = activeSearchTarget
+                                        when (targetField) {
+                                            "origin" -> origin = suggestion.fullAddress
+                                            "stop" -> extraStop = suggestion.fullAddress
+                                            else -> destination = suggestion.fullAddress
                                         }
                                         showSuggestionsList = false
                                         focusManager.clearFocus()
+
+                                        if (suggestion.mapboxId != null) {
+                                            when (targetField) {
+                                                "origin" -> selectedOriginCoords = null
+                                                "stop" -> selectedStopCoords = null
+                                                else -> selectedDestCoords = null
+                                            }
+                                            coroutineScope.launch {
+                                                val resolvedCoords = routeSearchService.resolveSuggestionCoordinates(
+                                                    suggestion = suggestion,
+                                                    proximity = currentUserLocation
+                                                )
+                                                routeSearchService.registerKnownPlace(suggestion.fullAddress, resolvedCoords)
+                                                when (targetField) {
+                                                    "origin" -> selectedOriginCoords = resolvedCoords
+                                                    "stop" -> selectedStopCoords = resolvedCoords
+                                                    else -> selectedDestCoords = resolvedCoords
+                                                }
+                                            }
+                                        } else {
+                                            routeSearchService.registerKnownPlace(suggestion.fullAddress, suggestion.coordinates)
+                                            when (targetField) {
+                                                "origin" -> selectedOriginCoords = suggestion.coordinates
+                                                "stop" -> selectedStopCoords = suggestion.coordinates
+                                                else -> selectedDestCoords = suggestion.coordinates
+                                            }
+                                        }
                                     }
                                     .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically

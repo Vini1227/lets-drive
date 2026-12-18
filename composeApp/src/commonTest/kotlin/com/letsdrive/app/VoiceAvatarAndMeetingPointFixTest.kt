@@ -246,4 +246,69 @@ class VoiceAvatarAndMeetingPointFixTest {
         filter.reset()
         assertTrue(filter.shouldAccept("Voz do Let's Drive ativada.", nowMs = 10_700L, currentQueueDepth = 0))
     }
+
+    @Test
+    fun mapboxSearchBoxParsersExtractBrazilianPoisAndNumberedStreets() {
+        val suggestJson = """
+            {
+              "suggestions": [
+                {
+                  "name": "Academia On Fitness",
+                  "mapbox_id": "dXJuOm1ieHBvaTphY2FkZW1pYQ",
+                  "feature_type": "poi",
+                  "address": "Av. Agamenon Magalhães, 1200",
+                  "full_address": "Av. Agamenon Magalhães, 1200, Paulista - PE, 53401-440, Brasil",
+                  "place_formatted": "Paulista, Pernambuco, Brasil"
+                },
+                {
+                  "name": "Rua Castro Alves, 450",
+                  "mapbox_id": "dXJuOm1ieGFkcjpyZWNpZmU",
+                  "feature_type": "address",
+                  "address": "Rua Castro Alves, 450",
+                  "full_address": "Rua Castro Alves, 450, Abreu e Lima - PE, Brasil",
+                  "place_formatted": "Abreu e Lima, Pernambuco, Brasil"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val suggestions = RouteSearchService.parseMapboxSuggestJson(
+            responseText = suggestJson,
+            sessionToken = "sess-1234",
+            fallbackProximity = LatLng(-7.9, -34.9)
+        )
+        assertEquals(2, suggestions.size)
+
+        val poi = suggestions[0]
+        assertEquals("Academia On Fitness", poi.title)
+        assertEquals("dXJuOm1ieHBvaTphY2FkZW1pYQ", poi.mapboxId)
+        assertEquals("sess-1234", poi.mapboxSessionToken)
+        assertTrue(poi.fullAddress.contains("Academia On Fitness"))
+        assertTrue(poi.fullAddress.contains("1200"))
+        assertFalse(poi.fullAddress.endsWith(", Brasil"))
+
+        val street = suggestions[1]
+        assertEquals("Rua Castro Alves, 450", street.title)
+        assertTrue(street.fullAddress.contains("450"))
+        assertFalse(street.subtitle.contains("Brasil"))
+
+        val retrieveJson = """
+            {
+              "type": "FeatureCollection",
+              "features": [
+                {
+                  "type": "Feature",
+                  "geometry": {
+                    "type": "Point",
+                    "coordinates": [-34.881234, -7.912345]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val coords = RouteSearchService.parseMapboxRetrieveCoordinates(retrieveJson)
+        assertNotNull(coords)
+        assertEquals(-7.912345, coords.latitude, 0.00001)
+        assertEquals(-34.881234, coords.longitude, 0.00001)
+    }
 }

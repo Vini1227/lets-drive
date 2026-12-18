@@ -1,5 +1,6 @@
 package com.letsdrive.app.data.location
 
+import com.letsdrive.app.BuildKonfig
 import com.letsdrive.app.data.local.PlatformStorage
 import com.letsdrive.app.data.remote.AppLogger
 import com.letsdrive.app.model.LatLng
@@ -16,6 +17,7 @@ import kotlinx.serialization.json.*
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.random.Random
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -23,7 +25,9 @@ data class PlaceSuggestion(
     val title: String,
     val subtitle: String,
     val fullAddress: String,
-    val coordinates: LatLng
+    val coordinates: LatLng,
+    val mapboxId: String? = null,
+    val mapboxSessionToken: String? = null
 )
 
 data class RouteMetrics(
@@ -113,6 +117,94 @@ class RouteSearchService {
 
         private val RAW_COORDS_REGEX = Regex("""\(?-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\)?""")
         private val GPS_PREFIX_REGEX = Regex("""(?i)localiza[cç][aã]o\s+gps\b""")
+        private val TRAILING_COUNTRY_REGEX = Regex(""",\s*(Brasil|Brazil)\s*$""", RegexOption.IGNORE_CASE)
+
+        internal fun cleanTrailingCountry(raw: String): String {
+            return raw.trim().replace(TRAILING_COUNTRY_REGEX, "").trim()
+        }
+
+        internal fun parseMapboxSuggestJson(
+            responseText: String,
+            sessionToken: String,
+            fallbackProximity: LatLng = LatLng(-9.6498, -35.7089)
+        ): List<PlaceSuggestion> {
+            val root = runCatching { Json.parseToJsonElement(responseText).jsonObject }.getOrNull()
+                ?: return emptyList()
+            val suggestions = root["suggestions"]?.jsonArray ?: return emptyList()
+            return suggestions.mapNotNull { elem ->
+                val obj = elem.jsonObject
+                val mapboxId = obj["mapbox_id"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                    ?: return@mapNotNull null
+                val name = obj["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val address = obj["address"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val rawFull = obj["full_address"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val rawPlace = obj["place_formatted"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+                val featureType = obj["feature_type"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
+
+                val cleanPlace = rawPlace?.let(::cleanTrailingCountry)
+                val cleanFull = rawFull?.let(::cleanTrailingCountry)
+                val title = name ?: address ?: cleanFull ?: return@mapNotNull null
+
+                val subtitle = when {
+                    featureType == "poi" && !address.isNullOrBlank() && !cleanPlace.isNullOrBlank() -> {
+                        val shortCity = cleanPlace.substringBefore(",").trim()
+                        if (shortCity.isNotBlank() && !address.contains(shortCity, ignoreCase = true)) {
+                            "$address • $shortCity"
+                        } else {
+                            address
+                        }
+                    }
+                    !cleanPlace.isNullOrBlank() -> cleanPlace.replace(", ", " • ")
+                    !address.isNullOrBlank() -> address
+                    else -> "Brasil"
+                }
+
+                val fullAddress = when {
+                    featureType == "poi" && !address.isNullOrBlank() && !title.contains(address, ignoreCase = true) -> {
+                        val cityHint = cleanPlace?.substringBefore(",")?.trim()
+                        if (!cityHint.isNullOrBlank() && !address.contains(cityHint, ignoreCase = true)) {
+                            "$title - $address, $cityHint"
+                        } else {
+                            "$title - $address"
+                        }
+                    }
+                    !cleanFull.isNullOrBlank() -> cleanFull
+                    !address.isNullOrBlank() && !title.contains(address, ignoreCase = true) -> "$title, $address"
+                    !cleanPlace.isNullOrBlank() -> "$title, ${cleanPlace.substringBefore(",").trim()}"
+                    else -> title
+                }
+
+                PlaceSuggestion(
+                    title = title,
+                    subtitle = subtitle,
+                    fullAddress = fullAddress,
+                    coordinates = fallbackProximity,
+                    mapboxId = mapboxId,
+                    mapboxSessionToken = sessionToken
+                )
+            }
+        }
+
+        internal fun parseMapboxRetrieveCoordinates(responseText: String): LatLng? {
+            val root = runCatching { Json.parseToJsonElement(responseText).jsonObject }.getOrNull()
+                ?: return null
+            val firstFeature = root["features"]?.jsonArray?.firstOrNull()?.jsonObject ?: return null
+
+            val geomCoords = firstFeature["geometry"]?.jsonObject?.get("coordinates")?.jsonArray
+            val gLon = geomCoords?.getOrNull(0)?.jsonPrimitive?.doubleOrNull
+            val gLat = geomCoords?.getOrNull(1)?.jsonPrimitive?.doubleOrNull
+            if (gLat != null && gLon != null) {
+                return LatLng(gLat, gLon)
+            }
+
+            val propCoords = firstFeature["properties"]?.jsonObject?.get("coordinates")?.jsonObject
+            val pLat = propCoords?.get("latitude")?.jsonPrimitive?.doubleOrNull
+            val pLon = propCoords?.get("longitude")?.jsonPrimitive?.doubleOrNull
+            if (pLat != null && pLon != null) {
+                return LatLng(pLat, pLon)
+            }
+            return null
+        }
 
         fun isCurrentLocationPlaceholder(text: String): Boolean {
             val norm = text.trim().lowercase()
@@ -162,6 +254,141 @@ class RouteSearchService {
 
     private val httpClient get() = sharedHttpClient
     private val json = Json { ignoreUnknownKeys = true }
+    private var activeMapboxSessionToken: String = generateSessionToken()
+
+    private fun mapboxToken(): String = BuildKonfig.MAPBOX_ACCESS_TOKEN.trim()
+
+    private fun generateSessionToken(): String {
+        val hex = "0123456789abcdef"
+        fun randHex(count: Int): String = buildString(count) {
+            repeat(count) { append(hex[Random.nextInt(16)]) }
+        }
+        val variant = hex[8 + Random.nextInt(4)]
+        return "${randHex(8)}-${randHex(4)}-4${randHex(3)}-$variant${randHex(3)}-${randHex(12)}"
+    }
+
+    private suspend fun searchViaMapboxSearchBox(
+        query: String,
+        limit: Int,
+        proximity: LatLng? = null
+    ): List<PlaceSuggestion> {
+        val token = mapboxToken()
+        if (token.isBlank()) return emptyList()
+        val sessionToken = activeMapboxSessionToken
+        return runCatching {
+            val responseText = httpClient.get("https://api.mapbox.com/search/searchbox/v1/suggest") {
+                parameter("q", query)
+                parameter("access_token", token)
+                parameter("session_token", sessionToken)
+                parameter("language", "pt")
+                parameter("country", "BR")
+                parameter("limit", limit.toString())
+                parameter("types", "poi,address,street,neighborhood,place")
+                if (proximity != null) {
+                    parameter("proximity", "${proximity.longitude},${proximity.latitude}")
+                }
+            }.bodyAsText()
+            parseMapboxSuggestJson(
+                responseText = responseText,
+                sessionToken = sessionToken,
+                fallbackProximity = proximity ?: LatLng(-9.6498, -35.7089)
+            )
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Mapbox SearchBox suggest falhou para '$query'", it)
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Recupera a coordenada exata de uma sugestão do Mapbox Search Box via `/retrieve`
+     * e rotaciona o session_token para encerrar a sessão corretamente.
+     */
+    suspend fun resolveSuggestionCoordinates(
+        suggestion: PlaceSuggestion,
+        proximity: LatLng? = null
+    ): LatLng {
+        val mapboxId = suggestion.mapboxId
+        if (mapboxId.isNullOrBlank()) {
+            registerKnownPlace(suggestion.fullAddress, suggestion.coordinates)
+            return suggestion.coordinates
+        }
+        resolveFromLocalOrCache(suggestion.fullAddress)?.let { return it }
+
+        val token = mapboxToken()
+        val sessionToken = suggestion.mapboxSessionToken ?: activeMapboxSessionToken
+        val retrieved = if (token.isNotBlank()) {
+            runCatching {
+                val responseText = httpClient.get("https://api.mapbox.com/search/searchbox/v1/retrieve/$mapboxId") {
+                    parameter("access_token", token)
+                    parameter("session_token", sessionToken)
+                }.bodyAsText()
+                parseMapboxRetrieveCoordinates(responseText)
+            }.onFailure {
+                AppLogger.warn("RouteSearchService", "Mapbox SearchBox retrieve falhou para '$mapboxId'", it)
+            }.getOrNull()
+        } else {
+            null
+        }
+        activeMapboxSessionToken = generateSessionToken()
+
+        val resolved = retrieved
+            ?: tryResolveCoordinatesAsync(suggestion.fullAddress, proximity = proximity)
+            ?: suggestion.coordinates
+        registerKnownPlace(suggestion.fullAddress, resolved)
+        registerKnownPlace(suggestion.title, resolved)
+        return resolved
+    }
+
+    private suspend fun forwardGeocodeViaMapbox(
+        query: String,
+        proximity: LatLng? = null
+    ): LatLng? {
+        val token = mapboxToken()
+        if (token.isBlank()) return null
+        return runCatching {
+            val responseText = httpClient.get("https://api.mapbox.com/search/searchbox/v1/forward") {
+                parameter("q", query)
+                parameter("access_token", token)
+                parameter("language", "pt")
+                parameter("country", "BR")
+                parameter("limit", "1")
+                if (proximity != null) {
+                    parameter("proximity", "${proximity.longitude},${proximity.latitude}")
+                }
+            }.bodyAsText()
+            parseMapboxRetrieveCoordinates(responseText)
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Mapbox SearchBox forward falhou para '$query'", it)
+        }.getOrNull()
+    }
+
+    private suspend fun reverseGeocodeViaMapbox(coords: LatLng): String? {
+        val token = mapboxToken()
+        if (token.isBlank()) return null
+        return runCatching {
+            val responseText = httpClient.get("https://api.mapbox.com/search/geocode/v6/reverse") {
+                parameter("longitude", coords.longitude.toString())
+                parameter("latitude", coords.latitude.toString())
+                parameter("language", "pt")
+                parameter("limit", "1")
+                parameter("access_token", token)
+            }.bodyAsText()
+            val firstProps = json.parseToJsonElement(responseText).jsonObject["features"]
+                ?.jsonArray?.firstOrNull()?.jsonObject?.get("properties")?.jsonObject
+                ?: return@runCatching null
+            val name = firstProps["name"]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            val placeName = firstProps["context"]?.jsonObject?.get("place")?.jsonObject
+                ?.get("name")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
+            val full = firstProps["full_address"]?.jsonPrimitive?.contentOrNull
+                ?.let(::cleanTrailingCountry)?.takeIf { it.isNotBlank() }
+            when {
+                name != null && placeName != null && !name.contains(placeName, ignoreCase = true) -> "$name, $placeName"
+                name != null -> name
+                else -> full
+            }
+        }.onFailure {
+            AppLogger.warn("RouteSearchService", "Mapbox reverseGeocode falhou", it)
+        }.getOrNull()
+    }
 
     fun isCurrentLocationPlaceholder(text: String): Boolean =
         Companion.isCurrentLocationPlaceholder(text)
@@ -335,71 +562,76 @@ class RouteSearchService {
             return (localMatches + cached).distinctBy { it.fullAddress.lowercase() }.take(6)
         }
 
-        val photonMatches = searchViaPhoton(query = clean, limit = 6, proximity = proximity)
-        val remoteMatches = if (photonMatches.isNotEmpty() || clean.length < 3) {
-            photonMatches
+        val mapboxMatches = searchViaMapboxSearchBox(query = clean, limit = 6, proximity = proximity)
+        val remoteMatches = if (mapboxMatches.isNotEmpty()) {
+            mapboxMatches
         } else {
-            runCatching {
-                val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
-                    parameter("q", clean)
-                    parameter("countrycodes", "br")
-                    parameter("addressdetails", "1")
-                    parameter("format", "json")
-                    parameter("limit", "5")
-                }
-
-                val array = json.parseToJsonElement(responseText).jsonArray
-                array.mapNotNull { elem ->
-                    val obj = elem.jsonObject
-                    val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
-                    val lon = obj["lon"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
-                    val addr = obj["address"]?.jsonObject
-                    val road = addr?.get("road")?.jsonPrimitive?.contentOrNull
-                        ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
-                        ?: addr?.get("suburb")?.jsonPrimitive?.contentOrNull
-                    val suburb = addr?.get("suburb")?.jsonPrimitive?.contentOrNull
-                        ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
-                    val city = addr?.get("city")?.jsonPrimitive?.contentOrNull
-                        ?: addr?.get("town")?.jsonPrimitive?.contentOrNull
-                        ?: addr?.get("municipality")?.jsonPrimitive?.contentOrNull
-                    val state = addr?.get("state")?.jsonPrimitive?.contentOrNull
-
-                    val parts = displayName.split(",").map { it.trim() }
-                    val title = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: road ?: return@mapNotNull null
-                    val subtitle = listOfNotNull(
-                        suburb?.takeIf { it != title },
-                        city?.takeIf { it != title },
-                        state
-                    ).distinct().joinToString(" • ").ifBlank {
-                        parts.drop(1).take(3).joinToString(" • ").ifBlank { "Brasil" }
+            val photonMatches = searchViaPhoton(query = clean, limit = 6, proximity = proximity)
+            if (photonMatches.isNotEmpty() || clean.length < 3) {
+                photonMatches
+            } else {
+                runCatching {
+                    val responseText = throttledNominatimGet("https://nominatim.openstreetmap.org/search") {
+                        parameter("q", clean)
+                        parameter("countrycodes", "br")
+                        parameter("addressdetails", "1")
+                        parameter("format", "json")
+                        parameter("limit", "5")
                     }
-                    val fullAddress = if (city != null && !title.contains(city, ignoreCase = true)) {
-                        "$title, $city"
-                    } else {
-                        parts.take(2).joinToString(", ")
+
+                    val array = json.parseToJsonElement(responseText).jsonArray
+                    array.mapNotNull { elem ->
+                        val obj = elem.jsonObject
+                        val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                        val lat = obj["lat"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                        val lon = obj["lon"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+                        val addr = obj["address"]?.jsonObject
+                        val road = addr?.get("road")?.jsonPrimitive?.contentOrNull
+                            ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
+                            ?: addr?.get("suburb")?.jsonPrimitive?.contentOrNull
+                        val suburb = addr?.get("suburb")?.jsonPrimitive?.contentOrNull
+                            ?: addr?.get("neighbourhood")?.jsonPrimitive?.contentOrNull
+                        val city = addr?.get("city")?.jsonPrimitive?.contentOrNull
+                            ?: addr?.get("town")?.jsonPrimitive?.contentOrNull
+                            ?: addr?.get("municipality")?.jsonPrimitive?.contentOrNull
+                        val state = addr?.get("state")?.jsonPrimitive?.contentOrNull
+
+                        val parts = displayName.split(",").map { it.trim() }
+                        val title = parts.firstOrNull()?.takeIf { it.isNotBlank() } ?: road ?: return@mapNotNull null
+                        val subtitle = listOfNotNull(
+                            suburb?.takeIf { it != title },
+                            city?.takeIf { it != title },
+                            state
+                        ).distinct().joinToString(" • ").ifBlank {
+                            parts.drop(1).take(3).joinToString(" • ").ifBlank { "Brasil" }
+                        }
+                        val fullAddress = if (city != null && !title.contains(city, ignoreCase = true)) {
+                            "$title, $city"
+                        } else {
+                            parts.take(2).joinToString(", ")
+                        }
+                        val coords = LatLng(lat, lon)
+                        cachePlace(title, coords)
+                        cachePlace(fullAddress, coords)
+                        cachePlace(displayName, coords)
+                        PlaceSuggestion(
+                            title = title,
+                            subtitle = subtitle,
+                            fullAddress = fullAddress,
+                            coordinates = coords
+                        )
                     }
-                    val coords = LatLng(lat, lon)
-                    cachePlace(title, coords)
-                    cachePlace(fullAddress, coords)
-                    cachePlace(displayName, coords)
-                    PlaceSuggestion(
-                        title = title,
-                        subtitle = subtitle,
-                        fullAddress = fullAddress,
-                        coordinates = coords
-                    )
-                }
-            }.onFailure {
-                AppLogger.warn("RouteSearchService", "Nominatim searchPlaces falhou para '$clean'", it)
-            }.getOrDefault(emptyList())
+                }.onFailure {
+                    AppLogger.warn("RouteSearchService", "Nominatim searchPlaces falhou para '$clean'", it)
+                }.getOrDefault(emptyList())
+            }
         }
 
-        if (remoteMatches.isNotEmpty()) {
+        if (remoteMatches.isNotEmpty() && remoteMatches.all { it.mapboxId == null }) {
             searchCache[cacheKey] = remoteMatches
         }
 
-        return (localMatches + remoteMatches).distinctBy { it.fullAddress.lowercase() }.take(6)
+        return (remoteMatches + localMatches).distinctBy { it.fullAddress.lowercase() }.take(6)
     }
 
     private fun cachePlace(address: String, coords: LatLng) {
@@ -420,6 +652,10 @@ class RouteSearchService {
         resolveFromLocalOrCache(clean)?.let { return it }
 
         if (clean.length >= 2) {
+            forwardGeocodeViaMapbox(query = clean, proximity = proximity)?.let { mapboxCoords ->
+                cachePlace(clean, mapboxCoords)
+                return mapboxCoords
+            }
             val photonMatch = searchViaPhoton(query = clean, limit = 1, proximity = proximity).firstOrNull()
             if (photonMatch != null) {
                 cachePlace(clean, photonMatch.coordinates)
@@ -476,7 +712,7 @@ class RouteSearchService {
             return cached
         }
 
-        val resolved = runCatching {
+        val resolved = reverseGeocodeViaMapbox(coords) ?: runCatching {
             val body = throttledNominatimGet("https://nominatim.openstreetmap.org/reverse") {
                 parameter("lat", coords.latitude.toString())
                 parameter("lon", coords.longitude.toString())
