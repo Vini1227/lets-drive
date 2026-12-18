@@ -311,4 +311,44 @@ class VoiceAvatarAndMeetingPointFixTest {
         assertEquals(-7.912345, coords.latitude, 0.00001)
         assertEquals(-34.881234, coords.longitude, 0.00001)
     }
+
+    @Test
+    fun destinationCacheNeverPoisonsOtherCitiesOrShortPrefixes() {
+        RouteSearchService.clearGeocodedCachesForTesting()
+        try {
+            val service = RouteSearchService()
+            val pesqueiraCoords = LatLng(-8.358, -36.696)
+            val tacarunaRecifeCoords = LatLng(-8.037459, -34.871642)
+
+            // Short partial prefixes (< 4 chars) must never enter cache
+            service.registerKnownPlace("ta", pesqueiraCoords)
+            service.registerKnownPlace("av", pesqueiraCoords)
+            assertFalse(service.isAddressCachedOrPreset("ta"))
+            assertFalse(service.isAddressCachedOrPreset("Shopping Tacaruna - Av. Gov. Agamenon Magalhães, Recife"))
+
+            // Caching a street or city in Pesqueira must not hijack Shopping Tacaruna in Recife
+            service.registerKnownPlace("Av. Gov. Agamenon Magalhães, Pesqueira", pesqueiraCoords)
+            service.registerKnownPlace("Av. Gov. Agamenon Magalhães", pesqueiraCoords)
+            service.registerKnownPlace("Pesqueira", pesqueiraCoords)
+
+            val hijackedTarget = "Shopping Tacaruna - Av. Gov. Agamenon Magalhães, Recife"
+            assertNull(service.resolveCachedCoordinatesForTesting(hijackedTarget))
+            assertFalse(service.isAddressCachedOrPreset(hijackedTarget))
+
+            // Maceió presets must not match partial substrings like "al", "praia", or "da"
+            assertNull(service.resolveCachedCoordinatesForTesting("al"))
+            assertNull(service.resolveCachedCoordinatesForTesting("Praia"))
+            assertNull(service.resolveCachedCoordinatesForTesting("Shopping Praia Mar, Recife"))
+
+            // Exact normalized match still resolves accurately
+            service.registerKnownPlace(hijackedTarget, tacarunaRecifeCoords)
+            val resolved = service.resolveCachedCoordinatesForTesting("  $hijackedTarget  ")
+            assertNotNull(resolved)
+            assertEquals(tacarunaRecifeCoords.latitude, resolved.latitude, 0.00001)
+            assertEquals(tacarunaRecifeCoords.longitude, resolved.longitude, 0.00001)
+            assertNull(service.resolveCachedCoordinatesForTesting("Shopping Tacaruna, Olinda"))
+        } finally {
+            RouteSearchService.clearGeocodedCachesForTesting()
+        }
+    }
 }

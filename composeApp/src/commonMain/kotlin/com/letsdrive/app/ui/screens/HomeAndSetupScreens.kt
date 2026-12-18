@@ -896,6 +896,7 @@ fun ConfirmRouteScreen(
     var selectedOriginCoords by remember(initialOrigin) { mutableStateOf<LatLng?>(null) }
     var selectedDestCoords by remember(initialDestination) { mutableStateOf<LatLng?>(null) }
     var selectedStopCoords by remember(initialExtraStop) { mutableStateOf<LatLng?>(null) }
+    var resolvingCoordsCount by remember { mutableStateOf(0) }
 
     var maxDistanceKm by remember { mutableStateOf(initialMaxDistanceKm.toFloat()) }
 
@@ -929,23 +930,40 @@ fun ConfirmRouteScreen(
         isSearchingPlaces = false
     }
 
-    LaunchedEffect(origin, destination, extraStop, showExtraStop, selectedOriginCoords, selectedDestCoords, selectedStopCoords) {
-        if (destination.trim().length < 2) {
-            routeMetrics = null
-            return@LaunchedEffect
-        }
+    LaunchedEffect(
+        origin,
+        destination,
+        extraStop,
+        showExtraStop,
+        selectedOriginCoords,
+        selectedDestCoords,
+        selectedStopCoords,
+        showSuggestionsList,
+        currentUserLocation,
+        resolvingCoordsCount
+    ) {
+        if (resolvingCoordsCount > 0) return@LaunchedEffect
         val stopOrNull = if (showExtraStop) extraStop.trim().takeIf { it.isNotBlank() } else null
         val oCoords = selectedOriginCoords
         val dCoords = selectedDestCoords
         val sCoords = selectedStopCoords
+        val effectiveOriginCoords = oCoords
+            ?: if (routeSearchService.isCurrentLocationPlaceholder(origin)) currentUserLocation else null
 
-        if (oCoords != null && dCoords != null && (stopOrNull == null || sCoords != null)) {
+        if (effectiveOriginCoords != null && dCoords != null && (stopOrNull == null || sCoords != null)) {
             routeMetrics = routeSearchService.calculateRouteByCoordinates(
-                originCoords = oCoords,
+                originCoords = effectiveOriginCoords,
                 destCoords = dCoords,
                 stopCoords = sCoords,
                 stopAddress = stopOrNull
             )
+            return@LaunchedEffect
+        }
+
+        if (showSuggestionsList || destination.trim().length < 4) {
+            if (destination.trim().length < 2) {
+                routeMetrics = null
+            }
             return@LaunchedEffect
         }
 
@@ -1283,16 +1301,21 @@ fun ConfirmRouteScreen(
                                                 "stop" -> selectedStopCoords = null
                                                 else -> selectedDestCoords = null
                                             }
+                                            resolvingCoordsCount++
                                             coroutineScope.launch {
-                                                val resolvedCoords = routeSearchService.resolveSuggestionCoordinates(
-                                                    suggestion = suggestion,
-                                                    proximity = currentUserLocation
-                                                )
-                                                routeSearchService.registerKnownPlace(suggestion.fullAddress, resolvedCoords)
-                                                when (targetField) {
-                                                    "origin" -> selectedOriginCoords = resolvedCoords
-                                                    "stop" -> selectedStopCoords = resolvedCoords
-                                                    else -> selectedDestCoords = resolvedCoords
+                                                try {
+                                                    val resolvedCoords = routeSearchService.resolveSuggestionCoordinates(
+                                                        suggestion = suggestion,
+                                                        proximity = currentUserLocation
+                                                    )
+                                                    routeSearchService.registerKnownPlace(suggestion.fullAddress, resolvedCoords)
+                                                    when (targetField) {
+                                                        "origin" -> if (origin == suggestion.fullAddress) selectedOriginCoords = resolvedCoords
+                                                        "stop" -> if (extraStop == suggestion.fullAddress) selectedStopCoords = resolvedCoords
+                                                        else -> if (destination == suggestion.fullAddress) selectedDestCoords = resolvedCoords
+                                                    }
+                                                } finally {
+                                                    resolvingCoordsCount = (resolvingCoordsCount - 1).coerceAtLeast(0)
                                                 }
                                             }
                                         } else {
@@ -1510,9 +1533,9 @@ fun ConfirmRouteScreen(
 
             LetsDrivePrimaryButton(
                 text = "Criar Sala da Viagem",
-                isLoading = isLoading,
-                loadingText = "Criando sala...",
-                enabled = !isLoading,
+                isLoading = isLoading || resolvingCoordsCount > 0,
+                loadingText = if (resolvingCoordsCount > 0 && !isLoading) "Localizando endereço..." else "Criando sala...",
+                enabled = !isLoading && resolvingCoordsCount == 0,
                 onClick = {
                     onClearError()
                     focusManager.clearFocus()

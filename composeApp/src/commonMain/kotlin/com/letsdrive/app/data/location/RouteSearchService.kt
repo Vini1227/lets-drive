@@ -73,6 +73,7 @@ class RouteSearchService {
         const val APP_USER_AGENT = "LetsDrive/1.0 (https://github.com/Vini1227/lets-drive)"
 
         private val geocodedCache = mutableMapOf<String, LatLng>()
+        private val mapboxRetrieveCache = mutableMapOf<String, LatLng>()
         private val reverseCache = mutableMapOf<String, String>()
         private val searchCache = mutableMapOf<String, List<PlaceSuggestion>>()
         private val routeCache = mutableMapOf<String, RouteMetrics>()
@@ -118,6 +119,12 @@ class RouteSearchService {
         private val RAW_COORDS_REGEX = Regex("""\(?-?\d{1,3}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}\)?""")
         private val GPS_PREFIX_REGEX = Regex("""(?i)localiza[cç][aã]o\s+gps\b""")
         private val TRAILING_COUNTRY_REGEX = Regex(""",\s*(Brasil|Brazil)\s*$""", RegexOption.IGNORE_CASE)
+
+        internal fun clearGeocodedCachesForTesting() {
+            geocodedCache.clear()
+            mapboxRetrieveCache.clear()
+            searchCache.clear()
+        }
 
         internal fun cleanTrailingCountry(raw: String): String {
             return raw.trim().replace(TRAILING_COUNTRY_REGEX, "").trim()
@@ -311,7 +318,10 @@ class RouteSearchService {
             registerKnownPlace(suggestion.fullAddress, suggestion.coordinates)
             return suggestion.coordinates
         }
-        resolveFromLocalOrCache(suggestion.fullAddress)?.let { return it }
+        mapboxRetrieveCache[mapboxId]?.let { cached ->
+            cachePlace(suggestion.fullAddress, cached)
+            return cached
+        }
 
         val token = mapboxToken()
         val sessionToken = suggestion.mapboxSessionToken ?: activeMapboxSessionToken
@@ -330,12 +340,18 @@ class RouteSearchService {
         }
         activeMapboxSessionToken = generateSessionToken()
 
-        val resolved = retrieved
-            ?: tryResolveCoordinatesAsync(suggestion.fullAddress, proximity = proximity)
-            ?: suggestion.coordinates
-        registerKnownPlace(suggestion.fullAddress, resolved)
-        registerKnownPlace(suggestion.title, resolved)
-        return resolved
+        if (retrieved != null) {
+            mapboxRetrieveCache[mapboxId] = retrieved
+            cachePlace(suggestion.fullAddress, retrieved)
+            return retrieved
+        }
+
+        val fallbackResolved = tryResolveCoordinatesAsync(suggestion.fullAddress, proximity = proximity)
+        if (fallbackResolved != null) {
+            cachePlace(suggestion.fullAddress, fallbackResolved)
+            return fallbackResolved
+        }
+        return suggestion.coordinates
     }
 
     private suspend fun forwardGeocodeViaMapbox(
@@ -452,7 +468,7 @@ class RouteSearchService {
         if (clean.isBlank()) return
         cachePlace(clean, coords)
         val shortName = clean.substringBefore(",").trim()
-        if (shortName.length >= 3) {
+        if (shortName.length >= 6) {
             cachePlace(shortName, coords)
         }
     }
@@ -636,9 +652,8 @@ class RouteSearchService {
 
     private fun cachePlace(address: String, coords: LatLng) {
         val normalized = address.trim().lowercase()
-        if (normalized.isNotBlank()) {
-            geocodedCache[normalized] = coords
-        }
+        if (normalized.length < 4) return
+        geocodedCache[normalized] = coords
     }
 
     /**
@@ -773,7 +788,7 @@ class RouteSearchService {
         } else {
             resolveCoordinatesAsync(originText, default = fallbackOriginCoords)
         }
-        val destCoords = resolveCoordinatesAsync(destinationText, default = LatLng(-9.5120, -35.6810))
+        val destCoords = resolveCoordinatesAsync(destinationText, default = originCoords)
         val cleanStop = extraStopText?.trim()?.takeIf { it.isNotBlank() }
         val stopCoords = cleanStop?.let { stopQuery ->
             val midFallback = LatLng(
@@ -931,16 +946,13 @@ class RouteSearchService {
 
     private fun resolveFromLocalOrCache(address: String): LatLng? {
         val clean = address.trim()
+        if (clean.isEmpty()) return null
         val normalized = clean.lowercase()
         geocodedCache[normalized]?.let { return it }
-        val presetMatch = presetPlaces.firstOrNull {
-            clean.contains(it.title.substringBefore(","), ignoreCase = true) ||
-                it.title.contains(clean, ignoreCase = true)
-        }
-        if (presetMatch != null) return presetMatch.coordinates
-        return geocodedCache.entries.firstOrNull { (key, _) ->
-            normalized.contains(key) || key.contains(normalized)
-        }?.value
+        return presetPlaces.firstOrNull {
+            it.fullAddress.equals(clean, ignoreCase = true) ||
+                it.title.equals(clean, ignoreCase = true)
+        }?.coordinates
     }
 
     /**
@@ -1172,5 +1184,8 @@ class RouteSearchService {
     fun resolveCoordinates(address: String, default: LatLng): LatLng {
         return resolveFromLocalOrCache(address) ?: default
     }
+
+    internal fun resolveCachedCoordinatesForTesting(address: String): LatLng? =
+        resolveFromLocalOrCache(address)
 }
 
