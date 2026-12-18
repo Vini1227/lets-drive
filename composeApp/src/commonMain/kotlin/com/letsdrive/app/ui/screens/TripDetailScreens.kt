@@ -265,7 +265,9 @@ fun HistoryScreen(
                                                     text = statusLabel,
                                                     color = statusTextColor,
                                                     fontSize = 11.sp,
-                                                    fontWeight = FontWeight.SemiBold
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    softWrap = false
                                                 )
                                             }
 
@@ -867,7 +869,10 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
                             SettingsSectionIconBadge(
                                 icon = if (isSupabaseConnected) Icons.Default.CloudDone else Icons.Default.CloudOff,
                                 tintColor = if (isSupabaseConnected) colors.accent else colors.warmAccent,
@@ -901,7 +906,9 @@ fun SettingsScreen(
                                 text = if (isSupabaseConnected) "Conectado" else "Modo Local",
                                 color = if (isSupabaseConnected) colors.highlightText else colors.warmAccent,
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -1172,78 +1179,52 @@ fun ProfileScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // Hero Card de Identidade com ícone dinâmico (Carro / Moto / Pessoa)
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = colors.surface,
-                    border = BorderStroke(1.dp, colors.borderSubtle),
-                    modifier = Modifier.fillMaxWidth()
+                Box(
+                    modifier = Modifier
+                        .size(80.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentSoft)
+                        .border(1.5.dp, colors.accent.copy(alpha = 0.4f), CircleShape),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(96.dp)
-                                .background(
-                                    Brush.radialGradient(
-                                        colors = listOf(
-                                            colors.accent.copy(alpha = if (colors.isDark) 0.24f else 0.16f),
-                                            Color.Transparent
-                                        )
-                                    )
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(76.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accentSoft)
-                                    .border(1.5.dp, colors.accent.copy(alpha = 0.45f), CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = transportAvatarIcon(vehicleInput),
-                                    contentDescription = null,
-                                    tint = colors.accent,
-                                    modifier = Modifier.size(38.dp)
-                                )
-                            }
-                        }
-
-                        Spacer(Modifier.height(12.dp))
-
-                        Text(
-                            text = nameInput.ifBlank { "Motorista" },
-                            color = colors.textPrimary,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = vehicleInput.ifBlank { "Selecione seu veículo" },
-                            color = colors.highlightText,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = transportAvatarIcon(vehicleInput),
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(38.dp)
+                    )
                 }
 
-                // Card de Formulário em 8pt grid
-                LetsDriveSurfaceCard(contentPadding = PaddingValues(20.dp)) {
+                Spacer(Modifier.height(12.dp))
+
+                Text(
+                    text = nameInput.ifBlank { "Motorista" },
+                    color = colors.textPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = vehicleInput.ifBlank { "Selecione seu veículo" },
+                    color = colors.highlightText,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Spacer(Modifier.height(24.dp))
+
+                Column(modifier = Modifier.fillMaxWidth()) {
                     Text(
                         text = "Nome exibido no mapa",
-                        color = colors.textPrimary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1264,7 +1245,7 @@ fun ProfileScreen(
 
                     Text(
                         text = "Veículo ou modo no mapa",
-                        color = colors.textPrimary,
+                        color = colors.textSecondary,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -1277,6 +1258,8 @@ fun ProfileScreen(
                         }
                     )
                 }
+
+                Spacer(Modifier.height(24.dp))
 
                 LetsDrivePrimaryButton(
                     text = "Salvar Alterações",
@@ -1291,6 +1274,7 @@ fun ProfileScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .padding(top = 16.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(colors.accentSoft)
                             .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))

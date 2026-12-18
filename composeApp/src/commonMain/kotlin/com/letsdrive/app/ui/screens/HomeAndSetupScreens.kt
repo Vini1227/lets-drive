@@ -548,12 +548,12 @@ fun JoinCodeScreen(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp)
-                .padding(top = 8.dp, bottom = 112.dp),
+                .padding(top = 4.dp, bottom = 112.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             FigmaCuateIllustration(
-                width = 184.dp,
-                showGlow = true
+                width = 164.dp,
+                showGlow = false
             )
 
             Spacer(Modifier.height(12.dp))
@@ -575,13 +575,13 @@ fun JoinCodeScreen(
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
 
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(24.dp))
 
-            LetsDriveSurfaceCard(contentPadding = PaddingValues(20.dp)) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = "Código da sala",
-                    color = colors.textPrimary,
-                    fontSize = 13.sp,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(8.dp))
@@ -670,8 +670,8 @@ fun JoinCodeScreen(
 
                 Text(
                     text = "Como você vai entrar?",
-                    color = colors.textPrimary,
-                    fontSize = 13.sp,
+                    color = colors.textSecondary,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.height(8.dp))
@@ -679,7 +679,7 @@ fun JoinCodeScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(colors.inputBg)
+                        .background(colors.surface)
                         .border(1.dp, colors.borderSubtle, RoundedCornerShape(14.dp))
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -1566,210 +1566,146 @@ fun RoomCreatedScreen(
             onProfileClick = { onNavigateMenu(AppScreen.PROFILE) }
         )
 
-        Column(
+        Spacer(Modifier.height(8.dp))
+
+        // Folha única arredondada no padrão do Figma (sem cards aninhados)
+        Surface(
+            shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+            color = colors.surface,
+            border = BorderStroke(0.75.dp, colors.borderSubtle),
             modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp)
-                .padding(top = 8.dp, bottom = 112.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .weight(1f)
+                .fillMaxWidth()
         ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.borderSubtle),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 24.dp)
+                    .padding(top = 12.dp, bottom = 108.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    // Badge celebratório Peak-End
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(colors.accentSoft)
-                            .border(1.dp, colors.accent.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            tint = colors.accent,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = "Sala pronta para o comboio",
-                            color = colors.highlightText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(width = 42.dp, height = 3.5.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(colors.borderStrong)
+                )
 
-                    Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(22.dp))
 
-                    Text(
-                        text = "Rumo a ${trip.destinationName}",
-                        color = colors.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center
-                    )
-                    if (trip.name.isNotBlank() && trip.name != "Rota até ${trip.destinationName}") {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = trip.name,
-                            color = colors.textSecondary,
-                            fontSize = 13.sp,
-                            textAlign = TextAlign.Center
-                        )
-                    }
+                Text(
+                    text = "A viagem foi iniciada para",
+                    color = colors.textPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = trip.destinationName,
+                    color = colors.textSecondary,
+                    fontSize = 15.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
 
-                    Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
 
-                    // Código grande em monospace com confirmação tátil ao tocar
-                    Surface(
-                        onClick = {
+                Text(
+                    text = "Código da sala",
+                    color = colors.textSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(4.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .heightIn(min = 44.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .clickable {
                             clipboardManager.setText(AnnotatedString(trip.inviteCode))
                             copiedFeedback = true
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(
-                            1.dp,
-                            if (copiedFeedback) colors.accent else colors.borderSubtle
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-                        ) {
-                            Text(
-                                text = trip.inviteCode,
-                                color = colors.textPrimary,
-                                fontSize = 28.sp,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 4.sp
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(if (copiedFeedback) colors.accent else colors.accentSoft)
-                                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = if (copiedFeedback) Icons.Default.Check else Icons.Default.ContentCopy,
-                                        contentDescription = "Copiar código",
-                                        tint = if (copiedFeedback) colors.onAccent else colors.accent,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = if (copiedFeedback) "Copiado!" else "Copiar",
-                                        color = if (copiedFeedback) colors.onAccent else colors.highlightText,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
                         }
-                    }
-
-                    Spacer(Modifier.height(20.dp))
-
-                    // QR Code com brilho radial sutil ao fundo
-                    Box(
-                        modifier = Modifier
-                            .size(212.dp)
-                            .background(
-                                Brush.radialGradient(
-                                    colors = listOf(
-                                        colors.accent.copy(alpha = if (colors.isDark) 0.18f else 0.12f),
-                                        Color.Transparent
-                                    )
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        QrCodeGraphic(
-                            inviteCode = trip.inviteCode,
-                            modifier = Modifier
-                                .size(192.dp)
-                                .border(1.dp, colors.borderSubtle, RoundedCornerShape(18.dp))
-                        )
-                    }
-
-                    Spacer(Modifier.height(20.dp))
-
-                    // Participantes na sala com ícone real do transporte
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = colors.surfaceElevated,
-                        border = BorderStroke(1.dp, colors.borderSubtle),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Participantes (${trip.participants.size})",
-                                color = colors.highlightText,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            trip.participants.forEach { participant ->
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .background(colors.accentSoft),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = transportAvatarIcon(participant.vehicleLabel),
-                                            contentDescription = null,
-                                            tint = colors.accent,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                    Spacer(Modifier.width(10.dp))
-                                    Text(
-                                        text = "${participant.displayName} • ${participant.vehicleLabel}",
-                                        color = colors.textPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(20.dp))
-
-                    LetsDrivePrimaryButton(
-                        text = "Abrir Mapa da Viagem",
-                        leadingIcon = Icons.Default.Map,
-                        onClick = onOpenMapClick
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copiedFeedback) Icons.Default.Check else Icons.Default.ContentCopy,
+                        contentDescription = "Copiar código",
+                        tint = colors.accent,
+                        modifier = Modifier.size(20.dp)
                     )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = trip.inviteCode,
+                        color = colors.textPrimary,
+                        fontSize = 28.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
 
-                    Spacer(Modifier.height(12.dp))
+                Text(
+                    text = if (copiedFeedback) "Código copiado!" else "Toque para copiar",
+                    color = if (copiedFeedback) colors.highlightText else colors.textTertiary,
+                    fontSize = 11.sp,
+                    fontWeight = if (copiedFeedback) FontWeight.SemiBold else FontWeight.Normal
+                )
 
+                Spacer(Modifier.height(20.dp))
+
+                QrCodeGraphic(
+                    inviteCode = trip.inviteCode,
+                    modifier = Modifier.size(188.dp)
+                )
+
+                Spacer(Modifier.height(16.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Group,
+                        contentDescription = null,
+                        tint = colors.accent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${trip.participants.size} na sala • ${
+                            trip.participants.joinToString(", ") { it.displayName.substringBefore(" ") }
+                        }",
+                        color = colors.textSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.height(24.dp))
+
+                LetsDrivePrimaryButton(
+                    text = "Abrir Mapa da Viagem",
+                    leadingIcon = Icons.Default.Map,
+                    onClick = onOpenMapClick
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     LetsDriveSecondaryButton(
-                        text = "Compartilhar Convite",
+                        text = "Compartilhar",
                         leadingIcon = Icons.Default.Share,
                         onClick = {
                             val inviteMsg = InviteShareMessages.buildInviteText(
@@ -1780,20 +1716,28 @@ fun RoomCreatedScreen(
                             clipboardManager.setText(AnnotatedString(inviteMsg))
                             copiedFeedback = true
                             onShareInviteClick()
-                        }
+                        },
+                        modifier = Modifier.weight(1f)
                     )
 
-                    Spacer(Modifier.height(4.dp))
-
-                    TextButton(
-                        onClick = onCancelTripClick,
-                        modifier = Modifier.heightIn(min = 44.dp)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(colors.surfaceElevated)
+                            .border(1.dp, colors.borderSubtle, RoundedCornerShape(16.dp))
+                            .clickable(onClick = onCancelTripClick)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Cancelar esta viagem",
+                            text = "Cancelar",
                             color = colors.danger,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
